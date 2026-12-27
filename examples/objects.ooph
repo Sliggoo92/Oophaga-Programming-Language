@@ -1,0 +1,115 @@
+// Classes, interfaces, structs, enums and properties.
+export interface Drawable {
+    func draw() -> void {
+        print("Drawing");
+    }
+}
+
+interface Named {
+    func name() -> string;
+}
+
+class Character extends Named {
+    var label: string;
+    var _health: int = 100;
+    static var count: int = 0;
+
+    export Character(label: string) {
+        self.label = label;
+        Character.count++;
+    }
+
+    export Character() {
+        this("nobody");
+    }
+
+    export property health: int {
+        get { return _health; }
+        set(value: int) { _health = if value < 0 then 0 else value; }
+    }
+
+    override func name() -> string { return label; }
+
+    export func speak() -> void { print("..."); }
+
+    export func greet() -> void {
+        print(name());
+        speak();
+    }
+
+    export static func total() -> int { return count; }
+
+    ~Character() { print("cleanup character"); }
+}
+
+class Frog extends Character, Drawable {
+    export Frog() { super("Frog"); }
+    override func speak() -> void { print("ribbit"); }
+    override func draw() -> void { print("Drawing frog"); }
+    ~Frog() { print("cleanup frog"); }
+}
+
+struct Vector2 {
+    export var x: float = 0.0;
+    export var y: float = 0.0;
+
+    export Vector2() {}
+    export Vector2(x: float, y: float) { self.x = x; self.y = y; }
+
+    export func length() -> float { return (x * x + y * y).sqrt(); }
+    export func scale(k: float) -> void { x *= k; y *= k; }
+}
+
+enum Direction { North, East, South, West }
+enum Status { Ready = 1, Running = 5, Finished = 10 }
+
+class Box<T> {
+    var item: T;
+    export Box(item: T) { self.item = item; }
+    export func get() -> T { return item; }
+}
+
+func show(d: Drawable) -> void { d.draw(); }
+
+func turn(d: Direction) -> Direction {
+    match d {
+        case Direction.North then { return Direction.East; }
+        case Direction.East then { return Direction.South; }
+        case Direction.South then { return Direction.West; }
+        case Direction.West then { return Direction.North; }
+    }
+}
+
+func main() -> void {
+    var f: Frog = new Frog();
+    var c: Character = f;
+    c.greet();
+    show(f);
+    c.health -= 250;
+    print(c.health);
+    c.health++;
+    print(c.health);
+    var other: Character = new Character();
+    other.greet();
+    print(Character.total());
+
+    var a: Vector2 = new Vector2(3.0, 4.0);
+    var b: Vector2 = a;
+    b.scale(2.0);
+    print(a.length());
+    print(b.length());
+    var z: Vector2;
+    print(z.x);
+
+    var d: Direction = Direction.West;
+    print(turn(d));
+    print(Status.Running.toInt());
+
+    var bi: Box<int> = new Box<int>(42);
+    var bs: Box<string> = new Box<string>("generic");
+    print(bi.get() + 1);
+    print(bs.get());
+
+    f.dispose();
+    f.dispose();
+}

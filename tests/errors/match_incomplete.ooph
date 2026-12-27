@@ -1,0 +1,2 @@
+// expect: does not cover every case
+enum E { A, B } func main() -> void { var e: E = E.A; match e { case E.A then { } } }

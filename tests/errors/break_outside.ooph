@@ -1,0 +1,2 @@
+// expect: only work inside a loop
+func main() -> void { break; }

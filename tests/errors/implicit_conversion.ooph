@@ -1,0 +1,2 @@
+// expect: conversions must be explicit
+func main() -> void { var a: int = 1; var b: float = a; }

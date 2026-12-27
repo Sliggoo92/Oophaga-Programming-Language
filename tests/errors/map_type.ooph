@@ -1,0 +1,2 @@
+// expect: needs a function taking 'int'
+func main() -> void { var a: int[] = [1]; a.map(func(s: string) -> int { return 1; }); }

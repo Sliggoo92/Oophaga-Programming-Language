@@ -1,0 +1,7 @@
+import "shapes.ooph";
+
+func main() -> void {
+    var s: Square = new Square(4);
+    print(area(s));
+    print(created);
+}

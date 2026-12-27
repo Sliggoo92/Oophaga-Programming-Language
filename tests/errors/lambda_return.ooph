@@ -1,0 +1,2 @@
+// expect: does not return a value
+func main() -> void { var f: func() -> int = func() -> int { }; }

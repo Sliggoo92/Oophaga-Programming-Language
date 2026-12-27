@@ -1,0 +1,14 @@
+export var created: int = 0;
+
+export class Square {
+    export var side: int;
+    export Square(side: int) {
+        self.side = side;
+        created++;
+    }
+}
+
+export func area(s: Square) -> int { return square(s.side); }
+
+// Not exported, so other files cannot call it.
+func square(n: int) -> int { return n * n; }

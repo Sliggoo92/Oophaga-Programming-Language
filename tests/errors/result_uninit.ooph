@@ -1,0 +1,2 @@
+// expect: needs a value
+func main() -> void { var r: Result<int, Error>; }

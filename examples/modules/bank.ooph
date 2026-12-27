@@ -1,0 +1,12 @@
+export class Account {
+    var balance: int = 0;              // this file only
+    private var secret: int = 1234;    // this class only
+    export var owner: string;          // any file that imports this one
+
+    export Account(owner: string) { self.owner = owner; }
+    export func deposit(amount: int) -> void { balance += amount; }
+    export func total() -> int { return balance; }
+}
+
+// Code in the same file can reach `balance` without `export`.
+export func audit(a: Account) -> int { return a.balance; }

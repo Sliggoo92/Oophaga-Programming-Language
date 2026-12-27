@@ -1,0 +1,2 @@
+// expect: goes once, before any declaration
+func main() -> void { } namespace late;

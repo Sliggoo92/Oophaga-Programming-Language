@@ -1,0 +1,37 @@
+// Importing C headers: the standard library and your own file.
+import "math.h" as math;
+import "stdlib.h" as std;
+import "string.h" as cstr;
+import "shapes.h" as shapes;     // shapes.c beside it is compiled in
+
+func main() -> void {
+    print(math.sqrt(81.0));
+    print(math.floor(2.7));
+    print(std.abs(-5));
+    print(std.atoi("42") + 1);
+    print(cstr.strlen("oophaga"));
+
+    var a: shapes.Vec = new shapes.Vec(1.0, 2.0);
+    var b: shapes.Point = new shapes.Point(3.0, 4.0);
+    print(shapes.vec_dot(a, b));
+    print(shapes.vec_dot(shapes.ORIGIN, b));
+    var line: shapes.Line = shapes.make_line(a, b);
+    print(line.to.y);
+    print(line.tag_1);
+
+    var squares: int[5];
+    shapes.fill_squares(squares, 5);
+    print(squares[4]);
+
+    var c: pointer = shapes.counter_new();
+    shapes.counter_next(c);
+    print(shapes.counter_next(c));
+    shapes.counter_free(c);
+    print(shapes.shapes_greeting("frog"));
+
+    print(shapes.SHAPES_MAX);
+    print(shapes.SHAPES_HALF);
+    print(shapes.SHAPES_NAME);
+    print(shapes.SHAPES_FLAGS);
+    print(shapes.SIDE_TOP);
+}

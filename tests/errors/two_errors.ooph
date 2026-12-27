@@ -1,0 +1,4 @@
+// expect: unknown name 'z'
+func a() -> void { print(y); }
+func b() -> void { print(z); }
+func main() -> void { }

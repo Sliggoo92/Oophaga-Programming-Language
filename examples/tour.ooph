@@ -1,0 +1,79 @@
+// A tour of everything the compiler supports so far.
+const MAX_HEALTH: int = 100;
+var turns: int = 0;
+
+func add(a: int, b: int) -> int {
+    return a + b;
+}
+
+func add(a: float, b: float) -> float {
+    return a + b;
+}
+
+func fib(n: int) -> int64 {
+    if n < 2 then {
+        return n.toInt64();
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+func describe(state: int) -> string {
+    match state {
+        case 1 then { return "Idle"; }
+        case 2, 3 then { return "Active"; }
+        else then { return "Unknown"; }
+    }
+}
+
+func main() -> void {
+    print(add(2, 3));
+    print(add(1.5, 2.25));
+    print(5 / 2);
+    print(2 ^ 10);
+    print(-2 ^ 2);
+    print(fib(20));
+    print(describe(3));
+
+    var health: int = MAX_HEALTH;
+    var isAlive: bool = true;
+    if 0 < health <= 100 and isAlive then {
+        print("Health is within range");
+    }
+
+    while health > 0 then {
+        health -= 30;
+        turns++;
+    }
+    print(turns);
+
+    var total: int = 0;
+    for i: int = 0 to 9 {
+        if i == 3 then { continue; }
+        if i == 8 then { break; }
+        total += i;
+    }
+    print(total);
+
+    var n: int = 0;
+    do {
+        n++;
+        if n < 5 then { continue; }
+    } while n < 3;
+    print(n);
+
+    var result: int = if health > 0 then 1 else 0;
+    print(result);
+
+    var amount: float = turns.toFloat();
+    print(amount / 3.0);
+    print(0.1 + 0.2);
+
+    var initial: char = 'F';
+    print(initial);
+    print(initial.toInt());
+
+    var x: int;
+    var y: int = 0;
+    x = y = 7;
+    print(x + y);
+}

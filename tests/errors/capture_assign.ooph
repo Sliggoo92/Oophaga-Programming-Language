@@ -1,0 +1,2 @@
+// expect: cannot assign to a captured variable
+func main() -> void { var n: int = 0; var f: func() -> void = func() -> void { n = 1; }; }

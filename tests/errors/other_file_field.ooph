@@ -1,0 +1,3 @@
+// expect: is private to its file
+import "../fixtures/lib.ooph";
+func main() -> void { print(new Account().balance); }

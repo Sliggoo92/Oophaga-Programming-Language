@@ -1,0 +1,2 @@
+// expect: 'private' is for class and struct members
+private var x: int; func main() -> void { }

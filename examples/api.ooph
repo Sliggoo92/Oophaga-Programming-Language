@@ -1,0 +1,40 @@
+// Every built-in method, in one place.
+func main() -> void {
+    var list: int[] = [3, 1];
+    list.add(4);
+    list.removeAt(0);
+    print(list.length);
+    list.clear();
+    print(list.length);
+
+    var ages: Dictionary<string, int> = ["Ann": 30];
+    print(ages.keys()[0]);
+    print(ages.values()[0]);
+    print(ages.length);
+
+    print("frog".length);
+    print(2.0.sqrt());
+    print(2.7.floor());
+    print(2.2.ceil());
+    print(2.5.round());
+    print((-1.5).abs());
+    var n: int = -7;
+    print(n.abs());
+    print(n.toInt64());
+    print(n.toDouble());
+    print(65.toChar());
+    print('A'.toInt());
+
+    var o: int? = 5;
+    print(o.hasValue());
+    print(o.value());
+    print(o.valueOr(0));
+
+    var r: Result<int, Error> = err(new Error("nope"));
+    print(r.isOk());
+    print(r.isErr());
+    print(r.error().message);
+    print(r.valueOr(9));
+
+    assert(list.length == 0);
+}

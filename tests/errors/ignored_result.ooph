@@ -1,0 +1,2 @@
+// expect: must be handled
+func f() -> Result<int, Error> { return ok(1); } func main() -> void { f(); }

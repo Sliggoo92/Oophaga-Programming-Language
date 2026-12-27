@@ -1,0 +1,2 @@
+// expect: cannot be redeclared
+class A { private func f() -> void { } } class B extends A { func f() -> void { } } func main() -> void { }

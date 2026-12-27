@@ -1,0 +1,65 @@
+// A small task list that saves to a file.
+//   add <task> | done <number> | list | quit
+class Task {
+    export var title: string;
+    export var done: bool = false;
+    export Task(title: string) { self.title = title; }
+}
+
+func load(path: string) -> Task[] {
+    var tasks: Task[] = [];
+    match readFile(path) {
+        case ok(text) then {
+            foreach line: string in text.split("\n") {
+                if line.length < 2 then { continue; }
+                var t: Task = new Task(line[1..line.length - 1]);
+                t.done = line[0] == 'x';
+                tasks.add(t);
+            }
+        }
+        case err(e) then { }   // first run: no file yet
+    }
+    return tasks;
+}
+
+func save(path: string, tasks: Task[]) -> Result<void, Error> {
+    var lines: string[] = [];
+    foreach t: Task in tasks {
+        lines.add((if t.done then "x" else "-") + t.title);
+    }
+    return writeFile(path, lines.join("\n"));
+}
+
+func main() -> int {
+    var path: string = if args().length > 0 then args()[0] else "tasks.txt";
+    var tasks: Task[] = load(path);
+    while true then {
+        write("> ");
+        var input: string? = readLine();
+        if input == null then { break; }
+        var line: string = input.value().trim();
+        if line == "quit" then {
+            break;
+        } else if line.startsWith("add ") then {
+            tasks.add(new Task(line[4..line.length - 1].trim()));
+        } else if line.startsWith("done ") then {
+            var n: int = line[5..line.length - 1].parseInt().valueOr(0);
+            if 1 <= n <= tasks.length then {
+                tasks[n - 1].done = true;
+            } else {
+                print("No task with that number.");
+            }
+        } else if line == "list" then {
+            for i: int = 0 to tasks.length - 1 {
+                var mark: string = if tasks[i].done then "[x] " else "[ ] ";
+                print(mark + (i + 1).toString() + ". " + tasks[i].title);
+            }
+        } else {
+            print("Commands: add, done, list, quit");
+        }
+    }
+    match save(path, tasks) {
+        case ok() then { return 0; }
+        case err(e) then { print(e.message); return 1; }
+    }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "oophaga",
+  "displayName": "Oophaga",
+  "description": "Highlighting and error checking for .ooph files",
+  "version": "0.5.0",
+  "publisher": "oophaga",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:oophaga"],
+  "contributes": {
+    "languages": [
+      { "id": "oophaga", "aliases": ["Oophaga"], "extensions": [".ooph"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "oophaga", "scopeName": "source.ooph", "path": "./oophaga.tmLanguage.json" }
+    ],
+    "configuration": {
+      "title": "Oophaga",
+      "properties": {
+        "oophaga.compilerPath": {
+          "type": "string",
+          "default": "oophagac",
+          "scope": "machine",
+          "description": "Path to the oophagac compiler."
+        }
+      }
+    }
+  }
+}

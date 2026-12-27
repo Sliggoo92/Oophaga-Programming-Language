@@ -1,0 +1,2 @@
+// expect: is private to 'P'
+class P { private func f() -> void { } } func main() -> void { new P().f(); }

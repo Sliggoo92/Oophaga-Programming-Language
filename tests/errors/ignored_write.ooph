@@ -1,0 +1,2 @@
+// expect: must be handled
+func main() -> void { writeFile("a", "b"); }

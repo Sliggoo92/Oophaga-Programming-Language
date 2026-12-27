@@ -1,0 +1,130 @@
+// Arrays, dictionaries, slices, optionals, results and defer.
+struct Point { export var x: int = 7; }
+
+class Node {
+    export var value: int = 0;
+    export var next: Node;
+}
+
+func half(n: int) -> Result<int, Error> {
+    if n % 2 <> 0 then {
+        return err(new Error("odd number"));
+    }
+    return ok(n / 2);
+}
+
+func find(names: string[], wanted: string) -> int? {
+    for i: int = 0 to names.length - 1 {
+        if names[i] == wanted then { return i; }
+    }
+    return null;
+}
+
+func deferred() -> int {
+    var x: int = 1;
+    defer print("outer");
+    {
+        defer { print("inner"); }
+        print("body");
+    }
+    for i: int = 0 to 2 {
+        defer print(i);
+        if i == 0 then { continue; }
+        if i == 1 then { break; }
+    }
+    defer x = 100;
+    return x;
+}
+
+func main() -> void {
+    var numbers: int[] = [1, 2, 3];
+    numbers.add(4);
+    numbers[0] = 10;
+    print(numbers.length);
+    var total: int = 0;
+    foreach n: int in numbers { total += n; }
+    print(total);
+    var part: int[] = numbers[1..2];
+    part[0] = 99;
+    print(part.length);
+    print(numbers[1]);
+    numbers.removeAt(0);
+    print(numbers[0]);
+
+    var fixed: int[3];
+    fixed[2] = 5;
+    print(fixed[0] + fixed[2]);
+
+    var grid: int[3][4];
+    grid[2][3] = 8;
+    print(grid.length);
+    print(grid[0].length);
+    print(grid[2][3]);
+
+    var jagged: int[][] = [[1], [2, 3], []];
+    print(jagged[1][1]);
+
+    var points: Point[2];
+    points[1].x += 1;
+    print(points[0].x + points[1].x);
+
+    var scores: Dictionary<string, int> = ["Frog": 10, "Toad": 20];
+    scores["Newt"] = 5;
+    scores["Frog"] += 1;
+    print(scores.length);
+    print(scores["Frog"]);
+    print(scores.contains("Toad"));
+    print(scores.remove("Toad"));
+    print(scores.contains("Toad"));
+    foreach key: string in scores { print(key); }
+    print(scores.values().length);
+
+    var r: Result<int, Error> = half(8);
+    if r.isOk() then { print(r.value()); }
+    match half(3) {
+        case ok(v) then { print(v); }
+        case err(e) then { print(e.message); }
+    }
+    print(half(5).valueOr(-1));
+
+    var names: string[] = ["a", "b"];
+    match find(names, "b") {
+        case some(i) then { print(i); }
+        case null then { print("missing"); }
+    }
+    var miss: Option<int> = find(names, "z");
+    print(miss == null);
+    var nick: string?;
+    print(nick.valueOr("none"));
+    nick = "Kermit";
+    if nick <> null then { print(nick.value()); }
+
+    var head: Node;
+    for i: int = 1 to 5 {
+        var node: Node = new Node();
+        node.value = i;
+        node.next = head;
+        head = node;
+    }
+    var sum: int = 0;
+    while head <> null then {
+        sum += head.value;
+        head = head.next;
+    }
+    print(sum);
+
+    print(deferred());
+
+    var price: decimal = 19.99;
+    var cart: decimal = price * 3.0;
+    print(cart);
+    print(cart / 7.0);
+    print(0.1 + 0.2);
+    var exact: decimal = 0.1;
+    print(exact + 0.2 == 0.3);
+    print((-2.5).toDecimal());
+    print(cart.toInt());
+
+    foreach ch: char in "hé" { print(ch); }
+    print("hé".length);
+}

@@ -1,0 +1,3 @@
+// expect: takes a callback
+import "stdlib.h" as std;
+func main() -> void { std.atexit(null); }

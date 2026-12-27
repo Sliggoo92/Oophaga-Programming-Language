@@ -1,0 +1,19 @@
+{
+  "name": "Oophaga",
+  "scopeName": "source.ooph",
+  "patterns": [
+    { "name": "comment.line.double-slash.ooph", "match": "//.*$" },
+    { "name": "comment.block.ooph", "begin": "/\\*", "end": "\\*/" },
+    { "name": "string.quoted.double.ooph", "begin": "\"", "end": "\"|$", "patterns": [{ "name": "constant.character.escape.ooph", "match": "\\\\." }] },
+    { "name": "string.quoted.single.ooph", "match": "'(\\\\.|[^'\\\\])'" },
+    { "name": "constant.numeric.ooph", "match": "\\b\\d+(\\.\\d+)?([eE][+-]?\\d+)?\\b" },
+    { "name": "constant.language.ooph", "match": "\\b(true|false|null|self|this|super)\\b" },
+    { "name": "keyword.control.ooph", "match": "\\b(if|then|else|while|for|to|foreach|in|do|break|continue|match|case|return|defer|import|namespace)\\b" },
+    { "name": "keyword.operator.word.ooph", "match": "\\b(and|or|not|new)\\b" },
+    { "name": "storage.modifier.ooph", "match": "\\b(export|private|static|override|extern|extends|as)\\b" },
+    { "name": "storage.type.ooph", "match": "\\b(var|const|func|class|struct|interface|enum|property)\\b" },
+    { "name": "support.type.ooph", "match": "\\b(void|bool|char|string|int|uint|u?int(8|16|32|64)|float|double|decimal|pointer|Dictionary|Option|Result|Error|Exception)\\b" },
+    { "name": "entity.name.function.ooph", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()" },
+    { "name": "entity.name.type.ooph", "match": "\\b[A-Z][a-z]\\w*\\b" }
+  ]
+}

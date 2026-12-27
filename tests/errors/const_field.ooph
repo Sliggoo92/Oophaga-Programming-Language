@@ -1,0 +1,2 @@
+// expect: cannot assign to a constant field
+class A { const id: int; export func f() -> void { id = 2; } } func main() -> void { }

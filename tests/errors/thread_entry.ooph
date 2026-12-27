@@ -1,0 +1,2 @@
+// expect: a thread starts in a named function
+func main() -> void { var n: int = spawn(func(s: string) -> string { return s; }, ""); }

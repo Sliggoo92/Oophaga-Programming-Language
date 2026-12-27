@@ -1,0 +1,53 @@
+// Calling C: the standard library, a math library and your own file.
+extern link "m";
+extern source "helper.c";
+
+extern func sqrt(x: double) -> double;
+extern func abs(x: int) -> int;
+extern func puts(text: string) -> int;
+extern func fflush(stream: pointer) -> int;
+extern func getenv(name: string) -> string;
+
+struct Vec { export var x: double; export var y: double; }
+extern func vec_dot(a: Vec, b: Vec) -> double;
+extern func fill(values: int[], count: int) -> void;
+extern func counter_new() -> pointer;
+extern func counter_next(c: pointer) -> int;
+extern func counter_free(c: pointer) -> void;
+extern func greeting(name: string) -> string;
+
+func main() -> void {
+    print(sqrt(81.0));
+    print(abs(-5));
+    fflush(null);
+    puts("printed by C");
+    fflush(null);
+    print(getenv("OO_NOT_SET").length);
+
+    var a: Vec;
+    var b: Vec;
+    a.x = 1.0; a.y = 2.0; b.x = 3.0; b.y = 4.0;
+    print(vec_dot(a, b));
+
+    var squares: int[5];
+    fill(squares, squares.length);
+    print(squares[4]);
+
+    var c: pointer = counter_new();
+    counter_next(c);
+    print(counter_next(c));
+    counter_free(c);
+    print(greeting("x"));
+    checkShifter();
+}
+
+// Classes can use constants, functions and C calls declared anywhere.
+const OFFSET: int = 100;
+
+class Shifter {
+    export func shift(n: int) -> int { return abs(n) + OFFSET + plusOne(0); }
+}
+
+func plusOne(n: int) -> int { return n + 1; }
+
+func checkShifter() -> void { print(new Shifter().shift(-2)); }

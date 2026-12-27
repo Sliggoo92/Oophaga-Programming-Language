@@ -1,0 +1,53 @@
+func largest<T>(items: T[]) -> T {
+    items.sort();
+    return items[items.length - 1];
+}
+
+func main() -> void {
+    var name: string = "Oophaga";
+    var s: string = "Hello, " + name + "!";
+    s += " " + 42.toString();
+    print(s);
+    print(s[0]);
+    print(s[0..4]);
+    print(s.contains("phag"));
+    print(s.endsWith("42"));
+    print(s.indexOf("o").valueOr(-1));
+    print(s.toUpper());
+    print("  trim me  ".trim() + "|");
+    print("a-b-c".replace("-", "+"));
+    var parts: string[] = "one,two,,three".split(",");
+    print(parts.length);
+    print(parts.join("/"));
+    print("héllo"[1..2]);
+    print("123".parseInt().valueOr(0) + 1);
+    print("12x".parseInt().hasValue());
+    print("2147483648".parseInt().hasValue());
+    print("-9223372036854775808".parseInt64().value());
+    print("19.95".parseDecimal().value() * 2.0);
+    print("2.5e3".parseDouble().value());
+    var price: decimal = 3.5;
+    print("total: " + price.toString() + " " + true.toString() + " " + 'z'.toString() + " " + 1.5.toString());
+
+    var words: string[] = ["pear", "apple", "fig"];
+    words.sort();
+    print(words.join(" "));
+    words.reverse();
+    print(words.join(" "));
+    print(words.contains("fig"));
+    print(words.indexOf("apple").value());
+    print(largest<int>([3, 9, 2]));
+    print(largest<string>(["b", "c", "a"]));
+    print(3.max(8) + 3.min(8));
+
+    randomSeed(5);
+    var inRange: bool = true;
+    for i: int = 0 to 999 {
+        var r: int = random(1, 6);
+        inRange = inRange and 1 <= r <= 6;
+    }
+    print(inRange);
+    write("no ");
+    write("newline");
+    print("");
+}

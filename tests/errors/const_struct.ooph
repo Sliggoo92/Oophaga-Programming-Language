@@ -1,0 +1,2 @@
+// expect: cannot assign to a constant
+struct S { export var x: int; } func main() -> void { const s: S = new S(); s.x = 1; }

@@ -1,0 +1,3 @@
+// expect: name the C import
+import "math.h";
+func main() -> void { }

@@ -1,0 +1,2 @@
+// expect: only one class
+class A { } class B { } class C extends A, B { } func main() -> void { }

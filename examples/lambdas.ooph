@@ -1,0 +1,50 @@
+func twice(n: int) -> int { return n * 2; }
+
+func apply(f: func(int) -> int, x: int) -> int { return f(x); }
+
+func adder(by: int) -> func(int) -> int {
+    return func(x: int) -> int { return x + by; };
+}
+
+class Button {
+    export var onClick: func() -> void;
+    var clicks: int = 0;
+    export func wire() -> void {
+        onClick = func() -> void { clicks++; print("clicks: " + clicks.toString()); };
+    }
+}
+
+func main() -> void {
+    print(apply(twice, 21));
+    var add5: func(int) -> int = adder(5);
+    print(add5(1));
+    print(adder(100)(1));
+
+    var nums: int[] = [1, 2, 3, 4];
+    var k: int = 10;
+    var scaled: int[] = nums.map(func(n: int) -> int { return n * k; });
+    k = 0;
+    print(scaled[3]);
+    print(nums.filter(func(n: int) -> bool { return n % 2 == 0; }).length);
+    var words: string[] = nums.map(func(n: int) -> string { return "#" + n.toString(); });
+    print(words.join(" "));
+
+    var ops: (func(int) -> int)[] = [twice, add5, func(x: int) -> int { return x ^ 2; }];
+    foreach f: func(int) -> int in ops { print(f(3)); }
+    print(ops[2](9));
+
+    var b: Button = new Button();
+    b.wire();
+    b.onClick();
+    b.onClick();
+
+    // A lambda inside a lambda reaches the outer value.
+    var base: int = 7;
+    var make: func() -> func() -> int = func() -> func() -> int {
+        return func() -> int { return base + 1; };
+    };
+    print(make()());
+
+    var nothing: func() -> void;
+    print(nothing == null);
+}

@@ -1,0 +1,2 @@
+// expect: takes 1 type argument
+class B<T> { } func main() -> void { var b: B; }

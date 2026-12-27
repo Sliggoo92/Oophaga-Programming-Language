@@ -1,0 +1,17 @@
+import "geometry.ooph";
+
+func perimeter(side: int) -> int { return 0; }
+
+func main() -> void {
+    print(geo.perimeter(3));
+    print(perimeter(3));
+    print(geo.double(1));
+    print(geo.SIDES);
+    var p: geo.Point;
+    p.x = 2;
+    print(p.x);
+    var s: geo.Shape = new geo.Shape();
+    print(geo.Shape.made);
+    print(geo.Kind.Circle);
+    print(geo.same<int>(9));
+}

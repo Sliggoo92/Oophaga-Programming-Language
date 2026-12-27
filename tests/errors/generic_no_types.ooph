@@ -1,0 +1,2 @@
+// expect: say which types to use
+func f<T>(x: T) -> T { return x; } func main() -> void { print(f(1)); }

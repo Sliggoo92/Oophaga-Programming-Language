@@ -1,0 +1,2 @@
+// expect: temporary copy
+struct S { export var x: int; } func f() -> S { return new S(); } func main() -> void { f().x = 1; }

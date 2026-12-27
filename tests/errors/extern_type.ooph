@@ -1,0 +1,2 @@
+// expect: cannot be passed to C
+class A { } extern func f(a: A) -> void; func main() -> void { }

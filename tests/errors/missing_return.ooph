@@ -1,0 +1,2 @@
+// expect: does not return a value on every path
+func f(a: int) -> int { if a > 0 then { return 1; } } func main() -> void { }

@@ -1,0 +1,2 @@
+// expect: contains itself
+struct S { export var s: S; } func main() -> void { }

@@ -1,0 +1,2 @@
+// expect: mark it 'override'
+class A { export func f() -> void { } } class B extends A { func f() -> void { } } func main() -> void { }

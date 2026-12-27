@@ -1,0 +1,25 @@
+// A server and a client in one program, over the local machine.
+func client(port: string) -> string {
+    match netConnect("127.0.0.1", port.parseInt().value()) {
+        case ok(sock) then {
+            netSend(sock, "ping").value();
+            var reply: string = netReceive(sock).valueOr("?");
+            netClose(sock);
+            return reply;
+        }
+        case err(e) then { return e.message; }
+    }
+}
+
+func main() -> void {
+    var server: int = netListen("127.0.0.1", 0).value();   // 0 picks a free port
+    var other: int = spawn(client, netPort(server).toString());
+    var sock: int = netAccept(server).value();
+    print(netReceive(sock).value());
+    netSend(sock, "pong").value();
+    print(waitFor(other));
+    print(netReceive(sock).value().length);
+    netClose(sock);
+    netClose(server);
+    print(netConnect("127.0.0.1", 70000).isErr());
+}

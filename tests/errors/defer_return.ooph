@@ -1,0 +1,2 @@
+// expect: not allowed inside 'defer'
+func main() -> void { defer { return; } }

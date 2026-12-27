@@ -1,0 +1,2 @@
+// expect: unknown name 'a'
+func main() -> void { var a: int = a; }

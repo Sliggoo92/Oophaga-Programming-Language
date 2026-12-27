@@ -1,0 +1,2 @@
+// expect: cannot assign to a loop counter
+func main() -> void { for i: int = 0 to 3 { i = 2; } }

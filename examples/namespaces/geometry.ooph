@@ -1,0 +1,12 @@
+namespace geo;
+
+export const SIDES: int = 4;
+export struct Point { export var x: int; export var y: int; }
+export enum Kind { Square, Circle }
+export class Shape {
+    export static var made: int = 0;
+    export Shape() { Shape.made++; }
+}
+export func perimeter(side: int) -> int { return side * SIDES; }
+export func double(side: int) -> int { return perimeter(side) * 2; }
+export func same<T>(x: T) -> T { return x; }

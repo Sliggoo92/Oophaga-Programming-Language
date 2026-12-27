@@ -1,0 +1,14 @@
+import "bank.ooph" as bank;
+
+class Plain {
+    var hidden: int = 5;
+}
+
+func main() -> void {
+    var a: bank.Account = new bank.Account("Ben");
+    a.deposit(50);
+    print(a.owner);
+    print(a.total());
+    print(bank.audit(a));
+    print(new Plain().hidden);
+}

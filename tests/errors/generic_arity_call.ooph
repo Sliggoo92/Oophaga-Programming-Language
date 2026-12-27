@@ -1,0 +1,2 @@
+// expect: takes 1 type argument
+func f<T>(x: T) -> T { return x; } func main() -> void { print(f<int, int>(1)); }

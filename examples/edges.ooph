@@ -1,0 +1,38 @@
+// Evaluation order, limits and short-circuiting.
+var calls: int = 0;
+
+func tick() -> int {
+    calls++;
+    print(calls);
+    return calls;
+}
+
+func yes() -> bool {
+    print("evaluated");
+    return true;
+}
+
+func main() -> int {
+    print(tick() - tick());
+    print(false and yes());
+    print(true or yes());
+    print(5 < 3 < tick());
+    var x: int = 1;
+    print(x + (x = 10) + x);
+    x += (x = 5);
+    print(x);
+    for b: uint8 = 254 to 255 { print(b); }
+    for none: int = 5 to 1 { print(none); }
+    var low: int64 = -9223372036854775808;
+    print(low);
+    var high: uint64 = 18446744073709551615;
+    print(high);
+    print(2 ^ 3 ^ 2);
+    print((-2) ^ 31);
+    print("a" == "a");
+    print("tab\there, quote \" and ??= é");
+    print('é');
+    print(100.0);
+    print((-2.9).toInt());
+    return 0;
+}

@@ -1,0 +1,2 @@
+// expect: cannot be null
+func main() -> void { var a: int = null; }

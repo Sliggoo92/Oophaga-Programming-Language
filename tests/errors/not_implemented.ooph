@@ -1,0 +1,2 @@
+// expect: does not implement
+interface I { func f() -> void; } class C extends I { } func main() -> void { }

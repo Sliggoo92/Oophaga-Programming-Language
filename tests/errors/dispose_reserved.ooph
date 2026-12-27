@@ -1,0 +1,2 @@
+// expect: is built in
+class A { export func dispose() -> void { } } func main() -> void { }

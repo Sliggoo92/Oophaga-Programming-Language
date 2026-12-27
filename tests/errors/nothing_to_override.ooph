@@ -1,0 +1,2 @@
+// expect: nothing to override
+class A { override func f() -> void { } } func main() -> void { }

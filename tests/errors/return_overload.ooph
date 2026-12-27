@@ -1,0 +1,2 @@
+// expect: return type alone cannot overload
+func f() -> int { return 1; } func f() -> bool { return true; } func main() -> void { }

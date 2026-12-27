@@ -1,0 +1,2 @@
+// expect: at most 6 decimal places
+func main() -> void { var d: decimal = 0.1234567; }

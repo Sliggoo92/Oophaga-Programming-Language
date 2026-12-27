@@ -1,0 +1,40 @@
+// Threads share no objects. Text is copied between them.
+var results: int = 0;
+
+func worker(input: string) -> string {
+    var limit: int = input.parseInt().value();
+    var total: int = 0;
+    var junk: string = "";
+    for i: int = 1 to limit {
+        total += i;
+        junk = "item " + i.toString();
+    }
+    results++;          // this thread's own copy
+    return total.toString();
+}
+
+func echo(input: string) -> string {
+    var count: int = 0;
+    while true then {
+        var message: string? = receive(input.parseInt().value());
+        if message == null then { break; }
+        count++;
+    }
+    return count.toString() + " messages";
+}
+
+func main() -> void {
+    var ids: int[] = [];
+    for i: int = 1 to 8 {
+        ids.add(spawn(worker, (i * 1000).toString()));
+    }
+    foreach id: int in ids { print(waitFor(id)); }
+    print(results);
+
+    var mail: int = channel();
+    var reader: int = spawn(echo, mail.toString());
+    for i: int = 1 to 100 { send(mail, "hello"); }
+    closeChannel(mail);
+    print(waitFor(reader));
+    print(send(mail, "late"));
+}
