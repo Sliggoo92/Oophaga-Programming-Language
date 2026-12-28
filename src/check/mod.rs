@@ -51,6 +51,8 @@ pub struct Nom {
     pub methods: Vec<Method>,
     pub ctors: Vec<Method>,
     pub values: Vec<(String, i64)>,
+    /// Empty unless this is an enum that carries data.
+    pub payloads: Vec<Vec<Ty>>,
     /// 0 = not filled, 1 = filling, 2 = done.
     pub state: u8,
 }
@@ -128,6 +130,8 @@ pub struct Checker<'a> {
     pub dispatchers: Vec<Dispatch>,
     pub next_id: u32,
     pub errors: Vec<Error>,
+    /// Types named by `is` or `as`.
+    pub tested: HashSet<usize>,
     pub externs: Vec<Extern>,
     pub closures: Vec<(String, Vec<Ty>)>,
     /// Named functions already wrapped as values.
@@ -203,7 +207,7 @@ impl<'a> Checker<'a> {
                     let (k, v) = (args[0], args[1]);
                     let ok = self.t.is_int(k)
                         || matches!(k, STR | CHAR | BOOL)
-                        || matches!(self.t.kind(k), TK::Nom(n) if self.noms[*n].kind == ast::Kind::Enum);
+                        || matches!(self.t.kind(k), TK::Nom(n) if self.noms[*n].kind == ast::Kind::Enum && self.noms[*n].payloads.is_empty());
                     if !ok || v == VOID {
                         return err(pos, "dictionary keys must be integers, 'char', 'string', 'bool' or an enum");
                     }
@@ -314,6 +318,7 @@ pub fn check(program: &ast::Program, files: Vec<String>, hosted: bool, managed: 
         dispatchers: Vec::new(),
         next_id: 0,
         errors: Vec::new(),
+        tested: HashSet::new(),
         externs: Vec::new(),
         closures: Vec::new(),
         thunks: HashSet::new(),
@@ -351,6 +356,7 @@ pub fn check(program: &ast::Program, files: Vec<String>, hosted: bool, managed: 
 
     let mut structs = Vec::new();
     let mut enums = Vec::new();
+    let mut tagged = Vec::new();
     let mut dtors = Vec::new();
     for (i, n) in c.noms.iter().enumerate() {
         match n.kind {
@@ -360,6 +366,11 @@ pub fn check(program: &ast::Program, files: Vec<String>, hosted: bool, managed: 
                 let zero_ctor = n.ctors.iter().find(|m| m.params.is_empty()).map(|m| m.cname.clone());
                 structs.push(StructDef { nom: i, is_class, fields, zero_ctor });
             }
+            ast::Kind::Enum if !n.payloads.is_empty() => tagged.push(Tagged {
+                nom: i,
+                names: n.values.iter().map(|v| v.0.clone()).collect(),
+                payloads: n.payloads.clone(),
+            }),
             ast::Kind::Enum => enums.push((i, n.values.clone())),
             ast::Kind::Interface => {}
         }
@@ -377,6 +388,12 @@ pub fn check(program: &ast::Program, files: Vec<String>, hosted: bool, managed: 
         }
     }
     c.fill_dispatch();
+    let mut type_tests = Vec::new();
+    for &t in &c.tested {
+        let passes = (0..c.noms.len()).filter(|&n| c.noms[n].kind == ast::Kind::Class && c.is_sub(n, t).is_some()).collect();
+        type_tests.push((t, passes));
+    }
+    type_tests.sort_unstable();
 
     let globals = c
         .statics
@@ -389,6 +406,8 @@ pub fn check(program: &ast::Program, files: Vec<String>, hosted: bool, managed: 
         .collect();
     Ok(ir::Program {
         types: c.t,
+        tagged,
+        type_tests,
         externs: c.externs,
         closures: c.closures,
         structs,
@@ -477,6 +496,11 @@ impl<'a> Checker<'a> {
     /// The file that declares a type.
     pub fn file_of(&self, n: usize) -> u32 {
         self.ast.types.get(self.noms[n].decl).map_or(u32::MAX, |d| d.pos.file)
+    }
+
+    /// An enum whose values carry data, held by reference.
+    pub fn is_tagged(&self, t: Ty) -> bool {
+        matches!(self.t.kind(t), TK::Nom(n) if !self.noms[*n].payloads.is_empty())
     }
 
     pub fn is_namespace(&self, name: &str) -> bool {

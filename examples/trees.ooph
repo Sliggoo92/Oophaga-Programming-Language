@@ -1,0 +1,65 @@
+// A tiny calculator: an enum that carries data makes syntax trees easy.
+enum Expr {
+    Number(int),
+    Add(Expr, Expr),
+    Mul(Expr, Expr),
+    Neg(Expr),
+    Zero
+}
+
+func eval(e: Expr) -> int {
+    match e {
+        case Expr.Number(n) then { return n; }
+        case Expr.Add(a, b) then { return eval(a) + eval(b); }
+        case Expr.Mul(a, b) then { return eval(a) * eval(b); }
+        case Expr.Neg(a) then { return -eval(a); }
+        case Expr.Zero then { return 0; }
+    }
+}
+
+func parse(tokens: string[]) -> Expr {
+    var stack: Expr[] = [];
+    foreach t: string in tokens {
+        if t == "+" or t == "*" then {
+            var b: Expr = stack[stack.length - 1];
+            var a: Expr = stack[stack.length - 2];
+            stack.removeAt(stack.length - 1);
+            stack[stack.length - 1] = if t == "+" then Expr.Add(a, b) else Expr.Mul(a, b);
+        } else {
+            stack.add(Expr.Number(t.parseInt().value()));
+        }
+    }
+    return stack[0];
+}
+
+interface Node { func show() -> string; }
+class Leaf extends Node { var v: int = 7; override func show() -> string { return "leaf"; } }
+class Named extends Leaf { var name: string = "n"; override func show() -> string { return "named"; } }
+
+func describe(n: Node) -> string {
+    if n is Named then {
+        return "Named " + (n as Named).value().name;
+    }
+    var leaf: Leaf? = n as Leaf;
+    if leaf <> null then { return "Leaf " + leaf.value().v.toString(); }
+    return "other";
+}
+
+func main() -> void {
+    var tree: Expr = parse("2 3 4 * +".split(" "));
+    print(eval(tree));
+    print(eval(Expr.Neg(Expr.Add(tree, Expr.Zero))));
+    print(tree);
+    match tree {
+        case Expr.Add(_, right) then { print(right); }
+        else then { print("?"); }
+    }
+    var deep: Expr = Expr.Zero;
+    for i: int = 1 to 2000 { deep = Expr.Add(deep, Expr.Number(i)); }
+    print(eval(deep));
+
+    print(describe(new Named()));
+    print(describe(new Leaf()));
+    var none: Node;
+    print(none is Leaf);
+}

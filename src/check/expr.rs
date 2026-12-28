@@ -115,6 +115,7 @@ impl<'a> Checker<'a> {
     fn is_ref(&self, t: Ty) -> bool {
         matches!(self.kind_of(t), Some(Kind::Class | Kind::Interface))
             || matches!(self.t.kind(t), TK::Array(..) | TK::Dict(..) | TK::Fn(..) | TK::Pointer)
+            || self.is_tagged(t)
     }
 
     fn int_literal(&self, value: i128, ty: Ty, pos: Pos) -> Res<Expr> {
@@ -418,6 +419,9 @@ impl<'a> Checker<'a> {
                         let Some(v) = self.noms[n].values.iter().find(|v| &v.0 == name).map(|v| v.1) else {
                             return err(pos, format!("'{}' has no value '{name}'", self.noms[n].name));
                         };
+                        if !self.noms[n].payloads.is_empty() {
+                            return Ok(Access::Value(self.variant(n, name, &[], ctx, pos)?));
+                        }
                         return Ok(Access::Value(lit(self.noms[n].ty, format!("({v})"))));
                     }
                     let Some(f) = self.noms[n].statics.iter().find(|f| &f.name == name).cloned() else {
@@ -525,6 +529,7 @@ impl<'a> Checker<'a> {
                 None => err(pos, "cannot tell what type this 'null' is"),
             },
             A::Name(name) if self.names_function(name, ctx) => self.function_value(name, inner, ctx, pos),
+            A::Is(value, te) | A::As(value, te) => self.type_test(value, te, matches!(e.kind, A::Is(..)), ctx, pos),
             A::Lambda(params, ret, body) => self.lambda(params, ret, body, ctx, pos),
             A::Apply(callee, args) => {
                 let f = self.check(callee, None, ctx)?;
@@ -742,6 +747,9 @@ impl<'a> Checker<'a> {
         }
         let is_enum = self.kind_of(t) == Some(Kind::Enum);
         let ordered = self.t.is_numeric(t) || t == CHAR;
+        if self.is_tagged(t) {
+            return err(pos, "compare an enum that carries data with 'match'");
+        }
         let comparable = ordered || matches!(t, BOOL | STR) || is_enum || self.is_ref(t);
         let mut steps = Vec::new();
         for o in ops {
@@ -863,6 +871,40 @@ impl<'a> Checker<'a> {
             _ => self.t.is_int(target).then(|| u32::from(target != INT)),
         };
         if matches!(a.kind, A::Null) { fits } else { fits.map(|c| c + extra) }
+    }
+
+    fn variant(&mut self, n: usize, name: &str, args: &[ast::Expr], ctx: &mut Ctx, pos: Pos) -> Res<Expr> {
+        let Some(tag) = self.noms[n].values.iter().position(|v| v.0 == name) else {
+            return err(pos, format!("'{}' has no value '{name}'", self.noms[n].name));
+        };
+        let Some(types) = self.noms[n].payloads.get(tag).cloned() else {
+            return err(pos, format!("'{name}' carries no data"));
+        };
+        if types.len() != args.len() {
+            return err(pos, format!("'{name}' carries {} value(s)", types.len()));
+        }
+        let mut list = Vec::new();
+        for (a, t) in args.iter().zip(types) {
+            list.push(self.require(a, t, ctx)?);
+        }
+        Ok(Expr { ty: self.noms[n].ty, kind: E::Variant { nom: n, tag, args: list } })
+    }
+
+    fn type_test(&mut self, value: &ast::Expr, te: &ast::TypeExpr, is: bool, ctx: &mut Ctx, pos: Pos) -> Res<Expr> {
+        let x = self.check(value, None, ctx)?;
+        let target = self.resolve(te, ctx)?;
+        let object = |t: Ty| matches!(self.kind_of(t), Some(Kind::Class | Kind::Interface));
+        if !object(x.ty) || !object(target) {
+            return err(pos, "'is' and 'as' work between classes and interfaces");
+        }
+        let n = self.nom_of(target).expect("checked");
+        self.tested.insert(n);
+        if is {
+            return Ok(op(BOOL, format!("oo_is{n}({{0}})"), vec![x]));
+        }
+        let t = self.opt(target, pos)?;
+        let code = format!("({{ void *oo_o = {{0}}; T{t} oo_r = {{.has = 0}}; if (oo_is{n}(oo_o)) {{ oo_r.has = 1; oo_r.v = oo_o; }} oo_r; }})");
+        Ok(op(t, code, vec![x]))
     }
 
     fn names_function(&self, name: &str, ctx: &Ctx) -> bool {
@@ -991,6 +1033,9 @@ impl<'a> Checker<'a> {
                 one(1)?;
                 let x = self.check(&args[0], None, ctx)?;
                 let template = match self.nom_of(x.ty) {
+                    Some(n) if !self.noms[n].payloads.is_empty() => {
+                        format!("oo_print_str(oo_enum{n}(((oo_obj *)oo_nn({{0}}, {}))->id))", pos.at())
+                    }
                     Some(n) if self.noms[n].kind == Kind::Enum => format!("oo_print_str(oo_enum{n}({{0}}))"),
                     _ if self.t.is_numeric(x.ty) || matches!(x.ty, BOOL | CHAR | STR) => {
                         format!("oo_print_{}({{0}})", self.tag(x.ty))
@@ -1088,6 +1133,9 @@ impl<'a> Checker<'a> {
             return self.call_name(&full, args, None, ctx, pos);
         }
         if let Some(n) = self.static_type(base, ctx)? {
+            if self.noms[n].kind == Kind::Enum {
+                return self.variant(n, name, args, ctx, pos);
+            }
             let found: Vec<Method> = self
                 .methods(n, name)
                 .into_iter()
@@ -1234,7 +1282,7 @@ impl<'a> Checker<'a> {
         let from = x.ty;
         let at = pos.at();
         let sign = |t: Ty| if matches!(self.t.kind(t), TK::Int { signed: false, .. }) { "u" } else { "i" };
-        let is_enum = self.kind_of(from) == Some(Kind::Enum);
+        let is_enum = self.kind_of(from) == Some(Kind::Enum) && !self.is_tagged(from);
         let template = if (self.t.is_int(from) || is_enum) && self.t.is_int(to) || from == CHAR && self.t.is_int(to) {
             let s = if from == CHAR { "u" } else { sign(from) };
             format!("oo_{s}_to_{}({{0}}, {at})", self.tag(to))

@@ -1,0 +1,22 @@
+# Builds the downloads and publishes them when you push a tag such as v0.6.0.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-gnu aarch64-apple-darwin x86_64-apple-darwin
+      - run: pip install ziglang==0.17.1 cargo-zigbuild
+      - run: cargo test --release
+      - run: python3 packaging/release.py
+      - run: gh release create "$GITHUB_REF_NAME" dist/oophaga-*.tar.xz dist/oophaga-*.zip packaging/install.sh packaging/install.ps1 --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

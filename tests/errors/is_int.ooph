@@ -1,0 +1,2 @@
+// expect: work between classes
+func main() -> void { var x: int = 1; print(x is int); }

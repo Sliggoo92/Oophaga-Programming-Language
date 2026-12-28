@@ -297,6 +297,14 @@ impl<'a> Gen<'a> {
                     self.temp(t, &call)
                 }
             }
+            E::Variant { nom, tag, args } => {
+                let values: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
+                let v = self.temp(t, &format!("oo_new_obj(sizeof(struct E{nom}_{tag}), {tag})"));
+                for (i, value) in values.iter().enumerate() {
+                    self.line(&format!("((struct E{nom}_{tag} *){v})->c{i} = {value};"));
+                }
+                v
+            }
             E::List(items) => {
                 let (elem, fixed) = match self.p.types.kind(t) {
                     TK::Array(el, n) => (*el, n.is_some()),
@@ -545,6 +553,33 @@ pub fn emit(p: &Program, profile: Profile) -> String {
     for (name, t) in &p.globals {
         let c = g.ctype(*t);
         g.line(&format!("static OO_TLS {c} {name};"));
+    }
+
+    for e in &p.tagged {
+        for (tag, types) in e.payloads.iter().enumerate() {
+            g.open(&format!("struct E{}_{tag} ", e.nom));
+            g.line("oo_obj head;");
+            for (i, t) in types.iter().enumerate() {
+                let c = g.ctype(*t);
+                g.line(&format!("{c} c{i};"));
+            }
+            g.indent -= 1;
+            g.line("};");
+        }
+        g.open(&format!("OO_FN const char *oo_enum{}(int32_t v) ", e.nom));
+        for (tag, name) in e.names.iter().enumerate() {
+            g.line(&format!("if (v == {tag}) return \"{name}\";"));
+        }
+        g.line("return \"?\";");
+        g.close();
+    }
+    for (n, passes) in &p.type_tests {
+        g.open(&format!("OO_FN bool oo_is{n}(const void *o) "));
+        g.line("if (!o) return false;");
+        let tests: Vec<String> = passes.iter().map(|id| format!("((const oo_obj *)o)->id == {id}")).collect();
+        let test = if tests.is_empty() { "false".into() } else { tests.join(" || ") };
+        g.line(&format!("return {test};"));
+        g.close();
     }
 
     // What each function value captures.

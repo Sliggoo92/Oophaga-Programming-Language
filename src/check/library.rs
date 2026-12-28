@@ -160,6 +160,7 @@ impl<'a> Checker<'a> {
         if name == "toString" && (self.t.is_numeric(ty) || matches!(ty, BOOL | CHAR | STR) || is_enum) {
             self.exactly(name, args, &[], ctx, pos)?;
             let code = match kind {
+                TK::Nom(n) if !self.noms[n].payloads.is_empty() => format!("oo_enum{n}(((oo_obj *)oo_nn({{0}}, {at}))->id)"),
                 TK::Nom(n) => format!("oo_enum{n}({{0}})"),
                 TK::Int { signed: true, .. } => "oo_str_i64({0})".into(),
                 TK::Int { .. } => "oo_str_u64({0})".into(),
@@ -218,7 +219,7 @@ impl<'a> Checker<'a> {
 
         if let TK::Array(el, _) = kind {
             let sortable = self.t.is_numeric(el) || matches!(el, CHAR | STR);
-            let equatable = sortable || el == BOOL || matches!(self.t.kind(el), TK::Nom(n) if self.noms[*n].kind != Kind::Struct);
+            let equatable = sortable || el == BOOL || matches!(self.t.kind(el), TK::Nom(n) if self.noms[*n].kind != Kind::Struct && self.noms[*n].payloads.is_empty());
             return Ok(match name {
                 "contains" | "indexOf" if equatable => {
                     let mut all = vec![me];

@@ -1,4 +1,4 @@
-# Oophaga language and API reference (compiler 0.5.0)
+# Oophaga language and API reference (compiler 0.6.0)
 
 Every block that contains `func main` is compiled by the test suite.
 
@@ -323,8 +323,8 @@ An `as` name is a label for the compiler, not a variable: it cannot be stored or
 
 ## 8. Profiles and the command line
 
-    oophagac build|run|check|emit-c|emit-asm file.ooph [-o out] [--profile p] [--heap bytes]
-    oophagac run file.ooph -- arguments for your program
+    oophaga build|run|check|emit-c|emit-asm file.ooph [-o out] [--profile p] [--heap bytes]
+    oophaga file.ooph arguments for your program
 
 | Profile | Memory | Needs |
 |---|---|---|
@@ -479,7 +479,51 @@ See `examples/cimport/` and `examples/ffi/`.
 `check` and `build` report up to about 20 problems at once. A VS Code extension with highlighting and
 error underlines is in `editor/vscode/`.
 
-## 16. Not available yet
+## 16. Enums that carry data
+
+Any value of an enum may carry data, which `match` takes back out. This is the easy way to build trees.
+
+```ooph
+enum Expr {
+    Number(int),
+    Add(Expr, Expr),
+    Zero
+}
+
+func eval(e: Expr) -> int {
+    match e {
+        case Expr.Number(n) then { return n; }
+        case Expr.Add(a, b) then { return eval(a) + eval(b); }
+        case Expr.Zero then { return 0; }
+    }
+}
+
+func main() -> void {
+    print(eval(Expr.Add(Expr.Number(2), Expr.Number(3))));
+}
+```
+
+Use `_` to skip a piece. Every value must be covered, or add `else`. These enums are references,
+a variable needs a starting value, and they are compared with `match`, not `==`.
+
+## 17. Checking an object's class
+
+`x is T` is `true` if the object is a `T` or a subclass of it. `x as T` gives a `T?`, which is `null`
+when it is not.
+
+```ooph
+class Animal {}
+class Frog extends Animal { var jumps: int = 3; }
+
+func main() -> void {
+    var a: Animal = new Frog();
+    print(a is Frog);
+    var f: Frog? = a as Frog;
+    if f <> null then { print(f.value().jumps); }
+}
+```
+
+## 18. Not available yet
 
 A package manager, a debugger, autocomplete, encrypted or binary networking, binary files,
 generic methods, callbacks from C, and `Set` or `List` types.

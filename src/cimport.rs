@@ -48,9 +48,9 @@ struct Header {
 
 /// Runs the C compiler with `args`, feeding it `input`.
 fn run_cc(args: &[&str], input: &str) -> Result<String, String> {
-    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
-    let mut cmd = Command::new(&cc);
-    cmd.args(args);
+    let cc = crate::c_compiler();
+    let mut cmd = Command::new(&cc[0]);
+    cmd.args(&cc[1..]).args(args);
     if let Ok(flags) = std::env::var("OOFLAGS") {
         cmd.args(flags.split_whitespace());
     }
@@ -60,7 +60,7 @@ fn run_cc(args: &[&str], input: &str) -> Result<String, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("could not start C compiler '{cc}': {e}"))?;
+        .map_err(|e| format!("could not start the C compiler: {e}"))?;
     child.stdin.take().expect("piped").write_all(input.as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -673,6 +673,7 @@ impl Builder<'_> {
             ctors: if flat.is_empty() { vec![empty] } else { vec![empty, full] },
             dtor: None,
             values: Vec::new(),
+            payloads: Vec::new(),
             export: true,
             pos,
         });
@@ -892,8 +893,9 @@ pub fn library(header: &str) -> Vec<String> {
     let probe = std::env::temp_dir().join(format!("oophaga-probe-{}", std::process::id()));
     for name in &names {
         let flag = format!("-l{name}");
-        let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
-        let mut cmd = Command::new(cc);
+        let cc = crate::c_compiler();
+        let mut cmd = Command::new(&cc[0]);
+        cmd.args(&cc[1..]);
         if let Ok(flags) = std::env::var("OOFLAGS") {
             cmd.args(flags.split_whitespace());
         }

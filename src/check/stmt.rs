@@ -70,6 +70,7 @@ impl<'a> Checker<'a> {
                         }
                     },
                     None if matches!(self.t.kind(ty), TK::Result(..)) => return err(d.pos, "a 'Result' variable needs a value"),
+                    None if self.is_tagged(ty) => return err(d.pos, "a variable of an enum that carries data needs a value"),
                     None => default_of(ty),
                 };
                 let cname = self.declare(ctx, &d.name, ty, d.is_const.then_some("constant"), d.pos)?;
@@ -199,6 +200,10 @@ impl<'a> Checker<'a> {
         let ty = value.ty;
         let tmp = format!("subject{}", self.id());
         let kind = self.t.kind(ty).clone();
+        let data_nom = match kind {
+            TK::Nom(n) if !self.noms[n].payloads.is_empty() => Some(n),
+            _ => None,
+        };
         let enum_nom = match kind {
             TK::Nom(n) if self.noms[n].kind == Kind::Enum => Some(n),
             _ => None,
@@ -215,7 +220,47 @@ impl<'a> Checker<'a> {
             let mut bind = Vec::new();
             let mut tests = Vec::new();
             for p in patterns {
-                let (key, test) = if tagged {
+                let (key, test) = if let Some(n) = data_nom {
+                    // `case Expr.Add(left, right)`
+                    let (base, name, args): (&ast::Expr, &str, &[ast::Expr]) = match &p.kind {
+                        A::Method(base, name, args) => (base, name, args),
+                        A::Field(base, name) => (base, name, &[]),
+                        _ => return err(p.pos, "write the case as 'Enum.Value' or 'Enum.Value(names)'"),
+                    };
+                    let short = self.noms[n].name.clone();
+                    let written = match &base.kind {
+                        A::Name(s) => Some(s.clone()),
+                        A::Field(a, b) => match &a.kind {
+                            A::Name(a) => Some(format!("{a}.{b}")),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if !written.map_or(false, |w| short == w || short.ends_with(&format!(".{w}"))) {
+                        return err(p.pos, format!("expected a value of '{short}'"));
+                    }
+                    let Some(tag) = self.noms[n].values.iter().position(|v| v.0 == name) else {
+                        return err(p.pos, format!("'{short}' has no value '{name}'"));
+                    };
+                    let types = self.noms[n].payloads[tag].clone();
+                    if types.len() != args.len() {
+                        return err(p.pos, format!("'{name}' carries {} value(s); name each one, or use '_'", types.len()));
+                    }
+                    for (i, (a, &t)) in args.iter().zip(&types).enumerate() {
+                        let A::Name(binder) = &a.kind else { return err(a.pos, "expected a name") };
+                        if binder == "_" {
+                            continue;
+                        }
+                        if patterns.len() != 1 {
+                            return err(a.pos, "a case that names data must be alone");
+                        }
+                        let cname = self.declare(ctx, binder, t, None, a.pos)?;
+                        let get = op(t, format!("((struct E{n}_{tag} *){{0}})->c{i}"), vec![var(&tmp, ty)]);
+                        bind.push(I::Let(cname, t, Some(get)));
+                    }
+                    let test = format!("(((oo_obj *)oo_nn({{0}}, {}))->id == {tag})", p.pos.at());
+                    (name.to_string(), op(BOOL, test, vec![var(&tmp, ty)]))
+                } else if tagged {
                     // `case ok(v)`, `case err(e)`, `case some(x)`, `case null`
                     let (name, args): (&str, &[ast::Expr]) = match &p.kind {
                         A::Call(n, a) => (n, a),

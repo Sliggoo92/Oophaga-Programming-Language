@@ -49,6 +49,14 @@ These are new in 0.3.0 and have no spec behind them yet:
 | Privacy | private means private to the file; `private` hides a member from its own file too |
 | C imports | `import "x.h" as name;`, with the library found automatically |
 
+## Added in 0.6.0
+
+| Topic | Choice |
+|---|---|
+| Enums with data | `Add(Expr, Expr)`, matched with `case Expr.Add(a, b)` |
+| Class checks | `x is T`, and `x as T` giving `T?` |
+| C compiler | Zig ships with the downloads; `CC` overrides it |
+
 ## Known limits
 - The collector is conservative: now and then it may keep memory a little longer than needed.
 - `embedded` and `bare-metal` never free memory, so building strings in a loop will fill the pool.

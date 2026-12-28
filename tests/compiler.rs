@@ -7,7 +7,7 @@ fn oophagac(args: &[&str]) -> Output {
 }
 
 fn compiler() -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_oophagac"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_oophaga"));
     c
         .current_dir(env!("CARGO_MANIFEST_DIR"));
     c
@@ -15,13 +15,14 @@ fn compiler() -> Command {
 
 const EXAMPLES: &[&str] = &[
     "hello", "tour", "edges", "objects", "collections", "modules/main", "api", "strings", "lambdas", "namespaces/main",
-    "threads", "network", "ffi/main", "cimport/main", "modules/use_bank",
+    "threads", "network", "ffi/main", "trees", "text", "cimport/main", "modules/use_bank",
 ];
 
 fn run_examples(profile: &str, flags: &str) {
     for name in EXAMPLES {
         // Threads need the managed profile.
-        if profile != "managed" && ["threads", "network"].contains(name) {
+        // The last two need more than the small fixed memory pool.
+        if profile != "managed" && ["threads", "network", "trees", "text"].contains(name) {
             continue;
         }
         let out = compiler()
@@ -174,4 +175,10 @@ fn several_errors_are_reported_together() {
     let out = oophagac(&["check", "tests/errors/two_errors.ooph"]);
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(text.contains("unknown name 'y'") && text.contains("unknown name 'z'"), "{text}");
+}
+
+#[test]
+fn a_bare_file_name_runs_it() {
+    let out = oophagac(&["examples/hello.ooph"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello from Oophaga!\n");
 }

@@ -72,6 +72,10 @@ pub enum ExprKind {
     Lambda(Vec<(String, TypeExpr, Pos)>, TypeExpr, Vec<Stmt>),
     /// Calling a function value: `handlers[0](x)`
     Apply(Box<Expr>, Vec<Expr>),
+    /// `x is T`
+    Is(Box<Expr>, TypeExpr),
+    /// `x as T`, giving `T?`
+    As(Box<Expr>, TypeExpr),
     /// `name<T>(...)`
     GenericCall(String, Vec<TypeExpr>, Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
@@ -155,6 +159,8 @@ pub struct TypeDecl {
     pub ctors: Vec<Func>,
     pub dtor: Option<Func>,
     pub values: Vec<(String, Option<i64>, Pos)>,
+    /// What each enum value carries, in the same order.
+    pub payloads: Vec<Vec<TypeExpr>>,
     pub export: bool,
     pub pos: Pos,
 }

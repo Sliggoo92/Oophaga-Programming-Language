@@ -124,6 +124,8 @@ pub enum E {
     Closure(String, Vec<Expr>),
     /// Call of a function value.
     Apply(Box<Expr>, Vec<Expr>),
+    /// A new value of an enum that carries data.
+    Variant { nom: usize, tag: usize, args: Vec<Expr> },
     /// Array literal.
     List(Vec<Expr>),
     /// Dictionary literal.
@@ -192,8 +194,17 @@ pub struct Extern {
     pub ret: Ty,
 }
 
+pub struct Tagged {
+    pub nom: usize,
+    pub names: Vec<String>,
+    pub payloads: Vec<Vec<Ty>>,
+}
+
 pub struct Program {
     pub types: Types,
+    pub tagged: Vec<Tagged>,
+    /// For each type tested with `is` or `as`: the class ids that pass.
+    pub type_tests: Vec<(usize, Vec<usize>)>,
     pub externs: Vec<Extern>,
     /// For each lambda or function value, the types it captures.
     pub closures: Vec<(String, Vec<Ty>)>,

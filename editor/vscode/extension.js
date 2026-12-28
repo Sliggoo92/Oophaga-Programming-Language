@@ -1,4 +1,4 @@
-// Underlines compiler errors. It runs `oophagac check` on open and on save.
+// Underlines compiler errors. It runs `oophaga check` on open and on save.
 const vscode = require("vscode");
 const { execFile } = require("child_process");
 const path = require("path");
@@ -30,7 +30,7 @@ function activate(context) {
     // A file without `main` is a module; that one message is not an error for it.
     execFile(compiler, ["check", file], { cwd: path.dirname(file) }, (error, _out, stderr) => {
       if (error && error.code === "ENOENT") {
-        if (!warned) vscode.window.showWarningMessage("Oophaga: set 'oophaga.compilerPath' to your oophagac program.");
+        if (!warned) vscode.window.showWarningMessage("Oophaga: set 'oophaga.compilerPath' to your oophaga program.");
         warned = true;
         return;
       }

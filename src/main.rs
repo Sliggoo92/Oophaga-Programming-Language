@@ -16,13 +16,15 @@ use ast::Import;
 use diag::{Error, Pos};
 use lexer::Tok;
 
-const USAGE: &str = "oophagac - the Oophaga compiler
+const USAGE: &str = "oophaga - the Oophaga compiler
 
-usage: oophagac <command> <file.ooph> [options]
+usage:
+  oophaga <file.ooph> [args...]        build and run
+  oophaga <command> <file.ooph> [options]
 
 commands:
-  build      build a native program (bare-metal: an object file)
   run        build and run
+  build      build a native program (bare-metal: an object file)
   check      report errors only
   emit-c     write the generated C
   emit-asm   write optimized assembly
@@ -32,6 +34,7 @@ options:
   --profile managed|embedded|bare-metal      default: managed
   --heap <bytes>                             pool size for embedded and bare-metal
   -- <args...>                               with run: arguments for the program
+  --version, --help
 
 Needs GCC or Clang. CC picks the compiler; OOFLAGS adds flags to it.";
 
@@ -243,14 +246,52 @@ fn compile(path: &Path, profile: Profile, build: bool) -> Result<Built, String> 
     Ok(Built { c, link })
 }
 
+/// The C compiler and its leading arguments: `CC` if set, else the Zig that
+/// ships next to `oophaga`, else one installed on the system.
+pub fn c_compiler() -> Vec<String> {
+    if let Ok(cc) = std::env::var("CC") {
+        return vec![cc];
+    }
+    let zig = std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("zig").join(format!("zig{}", std::env::consts::EXE_SUFFIX))));
+    if let Some(zig) = zig.filter(|z| z.is_file()) {
+        let path = zig.to_string_lossy().replace("\\\\?\\", "");
+        // Zig turns on traps for undefined behaviour unless told not to.
+        // `-s` leaves out debug data, which keeps programs small.
+        let mut command = vec![path, "cc".into(), "-fno-sanitize=undefined".into(), "-s".into()];
+        // Without the system's C headers Zig would pick a different C library,
+        // and the program would not start. Name the one the system has.
+        let headers = std::path::Path::new("/usr/include/stdio.h").is_file();
+        let glibc = ["/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux-aarch64.so.1"]
+            .iter()
+            .any(|p| std::path::Path::new(p).exists());
+        let target = if cfg!(all(windows, target_arch = "x86_64")) {
+            Some("x86_64-windows-gnu".to_string())
+        } else if cfg!(target_os = "linux") && glibc && !headers {
+            Some(format!("{}-linux-gnu.2.17", std::env::consts::ARCH))
+        } else {
+            None
+        };
+        if let Some(t) = target {
+            command.extend(["-target".to_string(), t]);
+        }
+        return command;
+    }
+    let found = ["cc", "gcc", "clang"].into_iter().find(|c| Command::new(c).arg("--version").output().is_ok());
+    vec![found.unwrap_or("cc").to_string()]
+}
+
 /// Runs the C compiler on `c`, passing `extra` (for example `-S`).
 fn cc(c: &str, out: &Path, extra: &[String], link: Option<&[String]>) -> Result<(), String> {
     use std::io::Write;
     use std::process::Stdio;
 
-    let compiler = std::env::var("CC").unwrap_or_else(|_| "cc".into());
-    let mut cmd = Command::new(&compiler);
-    cmd.args(["-std=gnu11", "-O2", "-w"]).args(extra);
+    let base = c_compiler();
+    let compiler = base.join(" ");
+    let mut cmd = Command::new(&base[0]);
+    cmd.args(&base[1..]).args(["-std=gnu11", "-O2", "-w"]).args(extra);
     if let Ok(flags) = std::env::var("OOFLAGS") {
         cmd.args(flags.split_whitespace());
     }
@@ -265,17 +306,34 @@ fn cc(c: &str, out: &Path, extra: &[String], link: Option<&[String]>) -> Result<
     let written = child.stdin.take().expect("piped").write_all(c.as_bytes());
     let status = child.wait().map_err(|e| e.to_string())?;
     if !status.success() {
-        return Err("the C compiler failed (check your 'extern' declarations and libraries; otherwise this is a bug in oophagac)".into());
+        return Err("the C compiler failed (check your 'extern' declarations and libraries; otherwise this is a bug in oophaga)".into());
     }
     written.map_err(|e| e.to_string())
 }
 
 fn real_main() -> Result<i32, String> {
     let mut args = std::env::args().skip(1);
-    let cmd = args.next().ok_or(USAGE)?;
-    let file = PathBuf::from(args.next().ok_or(USAGE)?);
+    let first = args.next().ok_or(USAGE)?;
+    match first.as_str() {
+        "--version" | "-V" => {
+            println!("oophaga {}", env!("CARGO_PKG_VERSION"));
+            return Ok(0);
+        }
+        "--help" | "-h" | "help" => {
+            println!("{USAGE}");
+            return Ok(0);
+        }
+        _ => {}
+    }
     let (mut out, mut profile, mut heap) = (None, Profile::Managed, None);
     let mut passed = Vec::new();
+    // `oophaga file.ooph a b` runs the file and hands it `a b`.
+    let (cmd, file) = if first.ends_with(".ooph") {
+        passed = args.by_ref().collect();
+        ("run".to_string(), PathBuf::from(first))
+    } else {
+        (first, PathBuf::from(args.next().ok_or(USAGE)?))
+    };
     while let Some(flag) = args.next() {
         // Everything after `--` belongs to the program being run.
         if flag == "--" && cmd == "run" {

@@ -20,9 +20,9 @@
       "properties": {
         "oophaga.compilerPath": {
           "type": "string",
-          "default": "oophagac",
+          "default": "oophaga",
           "scope": "machine",
-          "description": "Path to the oophagac compiler."
+          "description": "Path to the oophaga compiler."
         }
       }
     }

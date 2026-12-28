@@ -1,0 +1,37 @@
+// Reading text by position, including non-English text.
+func main() -> void {
+    var unit: string = "héllo wörld, ";
+    var parts: string[] = [];
+    for i: int = 1 to 2000 { parts.add(unit); }
+    var big: string = parts.join("");
+    var other: string = parts.join("-");
+    print(big.length);
+
+    var forward: int = 0;
+    for i: int = 0 to big.length - 1 {
+        if big[i] == 'ö' and other[0] == 'h' then { forward++; }
+    }
+    print(forward);
+
+    var backward: int = 0;
+    var i: int = big.length - 1;
+    while i >= 0 then {
+        if big[i] == 'é' then { backward++; }
+        i--;
+    }
+    print(backward);
+
+    print(big[12999] == unit[12999 % 13]);
+    print(big[1]);
+    print(big[25999 - 12..25999 - 8]);
+    print("plain ascii"[6..10]);
+
+    // New strings made in a loop, so memory is reused under the cache.
+    var total: int = 0;
+    for n: int = 1 to 3000 {
+        var s: string = "ü" + n.toString() + "x";
+        total += s.length;
+        assert(s[s.length - 1] == 'x' and s[0] == 'ü');
+    }
+    print(total);
+}

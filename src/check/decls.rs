@@ -41,6 +41,7 @@ impl<'a> Checker<'a> {
             methods: Vec::new(),
             ctors: Vec::new(),
             values: Vec::new(),
+            payloads: Vec::new(),
             state: 0,
         });
         n
@@ -76,6 +77,22 @@ impl<'a> Checker<'a> {
                 }
                 self.noms[n].values.push((name.clone(), v));
                 next = v + 1;
+            }
+            if d.payloads.iter().any(|p| !p.is_empty()) {
+                if let Some((_, _, pos)) = d.values.iter().find(|v| v.1.is_some()) {
+                    return err(*pos, "an enum that carries data cannot also set numbers");
+                }
+                for (types, (_, _, pos)) in d.payloads.iter().zip(&d.values) {
+                    let mut resolved = Vec::new();
+                    for te in types {
+                        let t = self.resolve(te, &ctx)?;
+                        if t == VOID {
+                            return err(*pos, "an enum value cannot carry 'void'");
+                        }
+                        resolved.push(t);
+                    }
+                    self.noms[n].payloads.push(resolved);
+                }
             }
         }
 
@@ -506,7 +523,7 @@ impl<'a> Checker<'a> {
                 let _ = field;
                 self.noms[*n].fields.iter().all(|f| self.c_compatible(f.ty, true))
             }
-            TK::Nom(n) => self.noms[*n].kind == ast::Kind::Enum,
+            TK::Nom(n) => self.noms[*n].kind == ast::Kind::Enum && self.noms[*n].payloads.is_empty(),
             _ => false,
         }
     }

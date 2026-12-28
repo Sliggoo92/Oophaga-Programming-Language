@@ -105,6 +105,7 @@ typedef struct { int32_t id; bool gone; } oo_obj;
 
 #ifdef OO_PROFILE_MANAGED
 /* A small conservative mark-and-sweep collector. */
+OO_FN void oo_forget_texts(void);
 #ifndef OO_GC_MIN
 #define OO_GC_MIN (1u << 20)
 #endif
@@ -173,6 +174,7 @@ static __attribute__((noinline, unused)) void oo_collect(void) {
         }
     }
     oo_count = kept;
+    oo_forget_texts(); /* freed memory may be reused */
     oo_since = 0;
     free(oo_todo);
 }
@@ -365,11 +367,85 @@ OO_FN int oo_strcmp(const char *a, const char *b) {
     while (*a && *a == *b) a++, b++;
     return (unsigned char)*a - (unsigned char)*b;
 }
-OO_FN int32_t oo_strlen(const char *s) {
-    int32_t n = 0;
-    for (; *s; s++) n += ((unsigned char)*s & 0xC0) != 0x80;
-    return n;
+/* Positions count code points, but text is stored as bytes. A small cache keeps
+   what is known about recently used strings, so that `s[i]` and `.length` do not
+   rescan from the start each time. Strings never change, so entries stay true
+   until the memory is reused, and the collector clears the cache then. */
+#define OO_TEXTS 8
+#define OO_STRIDE 64
+typedef struct {
+    const char *s;
+    int64_t count;          /* characters */
+    bool ascii;             /* one byte each: position equals offset */
+    size_t *marks;          /* offset of every 64th character */
+    int64_t at;             /* last position looked up */
+    size_t offset;
+} oo_text;
+static OO_TLS oo_text oo_texts[OO_TEXTS];
+static OO_TLS unsigned oo_next_text;
+
+OO_FN void oo_forget_texts(void) {
+    for (int i = 0; i < OO_TEXTS; i++) {
+#ifndef OO_PROFILE_BARE
+        free(oo_texts[i].marks);
+#endif
+        oo_texts[i].marks = 0;
+        oo_texts[i].s = 0;
+    }
 }
+OO_FN oo_text *oo_info(const char *s) {
+    for (int i = 0; i < OO_TEXTS; i++)
+        if (oo_texts[i].s == s) return &oo_texts[i];
+    oo_text *t = &oo_texts[oo_next_text++ % OO_TEXTS];
+#ifndef OO_PROFILE_BARE
+    free(t->marks);
+#endif
+    t->marks = 0;
+    t->s = s;
+    t->at = 0;
+    t->offset = 0;
+    int64_t count = 0;
+    size_t n = 0;
+    for (; s[n]; n++) count += ((unsigned char)s[n] & 0xC0) != 0x80;
+    t->count = count;
+    t->ascii = (size_t)count == n;
+#ifndef OO_PROFILE_BARE
+    if (!t->ascii && count > OO_STRIDE) {
+        t->marks = malloc((size_t)(count / OO_STRIDE + 1) * sizeof *t->marks);
+        if (t->marks) {
+            int64_t c = 0;
+            for (size_t i = 0; i < n; i++)
+                if (((unsigned char)s[i] & 0xC0) != 0x80) {
+                    if (c % OO_STRIDE == 0) t->marks[c / OO_STRIDE] = i;
+                    c++;
+                }
+        }
+    }
+#endif
+    return t;
+}
+/* Byte offset of character `i`, where 0 <= i <= count. */
+OO_FN const char *oo_position(const char *s, oo_text *t, int64_t i) {
+    if (t->ascii) return s + i;
+    if (i < t->at || i - t->at > OO_STRIDE) {
+        if (t->marks && i < t->count) {
+            t->at = i - i % OO_STRIDE;
+            t->offset = t->marks[i / OO_STRIDE];
+        } else if (i < t->at) {
+            t->at = 0;
+            t->offset = 0;
+        }
+    }
+    const char *p = s + t->offset;
+    while (t->at < i && *p) {
+        p++;
+        while (((unsigned char)*p & 0xC0) == 0x80) p++;
+        t->at++;
+    }
+    t->offset = (size_t)(p - s);
+    return p;
+}
+OO_FN int32_t oo_strlen(const char *s) { return (int32_t)oo_info(s)->count; }
 
 /* ---- arrays ---- */
 typedef struct { int64_t len, cap; uint32_t esize; bool fixed; unsigned char *data; } oo_array;
@@ -633,17 +709,18 @@ OO_FN const char *oo_skip(const char *s, int64_t n) {
     return s;
 }
 OO_FN uint32_t oo_char_at(const char *s, int64_t i, int at) {
-    if (i < 0 || i >= oo_strlen(s)) oo_fail("index out of range", at);
-    const char *p = oo_skip(s, i);
+    oo_text *t = oo_info(s);
+    if (i < 0 || i >= t->count) oo_fail("index out of range", at);
+    const char *p = oo_position(s, t, i);
     unsigned char c = (unsigned char)*p++;
     uint32_t v = c < 0x80 ? c : c < 0xE0 ? c & 0x1F : c < 0xF0 ? c & 0x0F : c & 0x07;
     while (((unsigned char)*p & 0xC0) == 0x80) v = (v << 6) | ((unsigned char)*p++ & 0x3F);
     return v;
 }
 OO_FN const char *oo_substring(const char *s, int64_t lo, int64_t hi, int at) {
-    int64_t n = oo_strlen(s);
-    if (lo < 0 || lo > n || hi >= n || hi < lo - 1) oo_fail("slice out of range", at);
-    const char *a = oo_skip(s, lo), *b = oo_skip(a, hi - lo + 1);
+    oo_text *t = oo_info(s);
+    if (lo < 0 || lo > t->count || hi >= t->count || hi < lo - 1) oo_fail("slice out of range", at);
+    const char *a = oo_position(s, t, lo), *b = oo_position(s, t, hi + 1);
     return oo_copy(a, (size_t)(b - a));
 }
 OO_FN bool oo_starts(const char *s, const char *p) {
@@ -943,6 +1020,7 @@ OO_FN void *oo_thread_start(void *p) {
     for (size_t i = 0; i < oo_count; i++) free(oo_blocks[i].p);
     free(oo_blocks);
     free(oo_roots);
+    oo_forget_texts();
 #endif
     return 0;
 }

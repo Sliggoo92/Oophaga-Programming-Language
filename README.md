@@ -1,25 +1,45 @@
 # Oophaga
 
-A statically typed, general-purpose language. `oophagac` compiles `.ooph` files
+A statically typed, general-purpose language. `oophaga` compiles `.ooph` files
 to native programs by generating C and building it with GCC or Clang.
 
-## Requirements
+## Install
 
-- Rust 1.75 or newer (https://rustup.rs)
-- GCC or Clang. On Windows, use MinGW-w64 GCC and set `CC=gcc` (MSVC is not supported).
+The download includes its own C compiler. You do not need Rust, GCC or anything else.
 
-## Build and test
+**Linux and macOS**
 
-    cargo build --release
-    cargo test --release
+    curl -fsSL https://github.com/Sliggoo92/Oophaga-Programming-Language/releases/latest/download/install.sh | OOPHAGA_REPO=Sliggoo92/Oophaga-Programming-Language sh
+
+**Windows (PowerShell)**
+
+    $env:OOPHAGA_REPO="Sliggoo92/Oophaga-Programming-Language"; irm https://github.com/Sliggoo92/Oophaga-Programming-Language/releases/latest/download/install.ps1 | iex
+
+Or unpack a download and run `./install.sh` (double-click `install.cmd` on Windows).
+Then open a new terminal.
 
 ## Use
 
-    cargo run --release -- run examples/tour.ooph
-    cargo run --release -- build examples/hello.ooph -o hello
-    cargo run --release -- emit-asm examples/hello.ooph
-    cargo run --release -- emit-c examples/hello.ooph
-    cargo run --release -- check examples/hello.ooph
+    oophaga example.ooph              build and run
+    oophaga build example.ooph        make a program
+    oophaga check example.ooph        report errors only
+    oophaga --help
+
+## Publishing a release
+
+Push a tag such as `v0.1.1`. The workflow in `.github/workflows/release.yml` tests the compiler,
+builds the four downloads and publishes them. Replace `Sliggoo92/Oophaga-Programming-Language` above with this repository.
+
+## Working on the compiler
+
+This part needs Rust 1.75 or newer and a C compiler.
+
+    cargo test --release
+    cargo run --release -- example.ooph
+    cargo install --path .
+
+`python3 packaging/release.py linux-x86_64` builds one download by hand
+(needs `pip install ziglang cargo-zigbuild`).
 
 ## Editor
 

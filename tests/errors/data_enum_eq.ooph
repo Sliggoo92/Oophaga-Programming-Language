@@ -1,0 +1,2 @@
+// expect: compare an enum that carries data
+enum E { A(int), B } func main() -> void { print(E.B == E.B); }

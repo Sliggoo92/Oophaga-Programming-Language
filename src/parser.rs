@@ -309,6 +309,21 @@ impl Parser {
         while !self.eat("}") {
             let vpos = self.pos();
             let name = self.ident()?;
+            // `Add(Expr, Expr)`: data carried by this value.
+            let mut payload = Vec::new();
+            if self.eat("(") {
+                while !self.at(")") {
+                    payload.push(self.ty()?);
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+                if payload.is_empty() {
+                    return err(vpos, "leave out the parentheses if a value carries nothing");
+                }
+            }
+            d.payloads.push(payload);
             let mut value = None;
             if self.eat("=") {
                 let negative = self.eat("-");
@@ -715,15 +730,29 @@ impl Parser {
         Ok(mk(ExprKind::Not(e.into()), pos))
     }
 
+    /// `is` and `as` are only special when they follow a value.
+    fn type_test(&mut self) -> Res<Expr> {
+        let e = self.additive()?;
+        let pos = self.pos();
+        let is = match self.tok() {
+            Tok::Ident(w) if w == "is" => true,
+            Tok::Ident(w) if w == "as" => false,
+            _ => return Ok(e),
+        };
+        self.bump();
+        let ty = self.ty()?;
+        Ok(mk(if is { ExprKind::Is(e.into(), ty) } else { ExprKind::As(e.into(), ty) }, pos))
+    }
+
     fn comparison(&mut self) -> Res<Expr> {
-        let first = self.additive()?;
+        let first = self.type_test()?;
         let pos = self.pos();
         let mut operands = vec![first];
         let mut ops = Vec::new();
         while let Tok::Sym(s @ ("==" | "<>" | "<" | ">" | "<=" | ">=")) = *self.tok() {
             self.bump();
             ops.push(s);
-            operands.push(self.additive()?);
+            operands.push(self.type_test()?);
         }
         if ops.is_empty() {
             Ok(operands.remove(0))
@@ -951,6 +980,7 @@ fn new_decl(kind: Kind, name: String, export: bool, pos: Pos) -> TypeDecl {
         ctors: Vec::new(),
         dtor: None,
         values: Vec::new(),
+        payloads: Vec::new(),
         export,
         pos,
     }

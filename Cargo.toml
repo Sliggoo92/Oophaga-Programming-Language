@@ -1,7 +1,11 @@
 [package]
 name = "oophagac"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "Compiler for the Oophaga programming language"
+
+[[bin]]
+name = "oophaga"
+path = "src/main.rs"
 
 [dependencies]
