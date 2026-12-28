@@ -48,7 +48,6 @@ A VS Code extension is in [editor/vscode](editor/vscode/README.md).
 ## Documentation
 
 - [docs/LANGUAGE.md](docs/LANGUAGE.md): language and built-in API reference
-- [docs/DECISIONS.md](docs/DECISIONS.md): choices to review and known limits
 
 ## Layout
 
