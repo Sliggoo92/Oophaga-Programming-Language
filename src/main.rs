@@ -2,9 +2,12 @@ mod ast;
 mod check;
 mod cimport;
 mod codegen;
+mod complete;
 mod diag;
+mod fmt;
 mod ir;
 mod lexer;
+mod package;
 mod parser;
 
 use std::collections::BTreeSet;
@@ -24,7 +27,12 @@ usage:
 
 commands:
   run        build and run
-  build      build a native program (bare-metal: an object file)
+  build      build a native program (bare-metal: an object file); --debug for a debugger
+  debug      build for debugging and start gdb or lldb
+  fmt        tidy source files (fmt --check only reports)
+  add        add a library from a git URL or folder
+  install    fetch the libraries listed in oophaga.toml
+  remove     remove a library
   check      report errors only
   emit-c     write the generated C
   emit-asm   write optimized assembly
@@ -45,6 +53,8 @@ struct Loader {
     /// Syntax errors that were recovered from.
     errors: Vec<(PathBuf, Error)>,
     c_headers: Vec<CHeader>,
+    /// An editor's unsaved text, used instead of what is on disk.
+    buffer: Option<(PathBuf, String)>,
 }
 
 /// A C header imported under a name, and what the program mentions from it.
@@ -57,6 +67,25 @@ struct CHeader {
     used: BTreeSet<String>,
     pos: Pos,
     file: PathBuf,
+}
+
+fn collect_mentions(tokens: &[lexer::Token], out: &mut Vec<(String, String)>) {
+    for w in tokens.windows(3) {
+        match (&w[0].tok, &w[1].tok, &w[2].tok) {
+            (Tok::Ident(a), Tok::Sym("."), Tok::Ident(b)) => out.push((a.clone(), b.clone())),
+            (Tok::Ident(a), Tok::Sym("."), Tok::Keyword(b)) => out.push((a.clone(), b.to_string())),
+            _ => {}
+        }
+    }
+    for t in tokens {
+        if let Tok::Interp(pieces) = &t.tok {
+            for p in pieces {
+                if let lexer::Piece::Code(inner, _) = p {
+                    collect_mentions(inner, out);
+                }
+            }
+        }
+    }
 }
 
 impl Loader {
@@ -73,22 +102,19 @@ impl Loader {
         if id >= 1000 {
             return Err(fail(Pos::default(), "too many files".into()));
         }
-        self.files.push(full);
+        self.files.push(full.clone());
         self.program.imports.push(Vec::new());
         self.program.namespaces.push(String::new());
         self.program.renames.push(Default::default());
-        let src = std::fs::read_to_string(path).map_err(|e| fail(Pos::default(), e.to_string()))?;
+        let src = match &self.buffer {
+            Some((p, text)) if *p == full => text.clone(),
+            _ => std::fs::read_to_string(path).map_err(|e| fail(Pos::default(), e.to_string()))?,
+        };
         let mut own = ast::Program::default();
         let tokens = lexer::lex(&src, id).map_err(|e| (path.to_path_buf(), e))?;
         // Every `a.b` pair, so only the C names a file mentions get declared.
-        let mentions: Vec<(String, String)> = tokens
-            .windows(3)
-            .filter_map(|w| match (&w[0].tok, &w[1].tok, &w[2].tok) {
-                (Tok::Ident(a), Tok::Sym("."), Tok::Ident(b)) => Some((a.clone(), b.clone())),
-                (Tok::Ident(a), Tok::Sym("."), Tok::Keyword(b)) => Some((a.clone(), b.to_string())),
-                _ => None,
-            })
-            .collect();
+        let mut mentions = Vec::new();
+        collect_mentions(&tokens, &mut mentions);
         let mut parser = parser::Parser::new(tokens);
         let imports = parser.file(&mut own).map_err(|e| (path.to_path_buf(), e))?;
         if !parser.errors.is_empty() {
@@ -117,7 +143,13 @@ impl Loader {
         }
         self.program.links.append(&mut own.links);
         for Import { path: name, alias, pos } in imports {
-            let next = path.parent().unwrap_or(Path::new(".")).join(&name);
+            let mut next = path.parent().unwrap_or(Path::new(".")).join(&name);
+            // `import "physics"` names a library added with `oophaga add`.
+            if !name.ends_with(".h") && !name.ends_with(".ooph") {
+                next = package::resolve(path, &name).ok_or_else(|| {
+                    fail(pos, format!("library '{name}' is not installed (try 'oophaga add' or 'oophaga install')"))
+                })?;
+            }
             if name.ends_with(".h") {
                 let Some(alias) = alias else {
                     return Err(fail(pos, format!("name the C import: import \"{name}\" as something;")));
@@ -198,7 +230,7 @@ struct Built {
     link: Vec<String>,
 }
 
-fn compile(path: &Path, profile: Profile, build: bool) -> Result<Built, String> {
+fn compile(path: &Path, profile: Profile, build: bool, debug: bool) -> Result<Built, String> {
     let report = |file: &Path, e: &Error| format!("{}:{}:{}: error: {}", file.display(), e.pos.line, e.pos.col, e.msg);
     let mut loader = Loader::default();
     let loaded = loader.load(path).and_then(|_| loader.import_c());
@@ -219,7 +251,12 @@ fn compile(path: &Path, profile: Profile, build: bool) -> Result<Built, String> 
             let lines: Vec<String> = list.iter().map(|e| report(&loader.files[e.pos.file as usize], e)).collect();
             lines.join("\n")
         })?;
-    let c = codegen::emit(&program, profile);
+    let paths: Vec<String> = loader
+        .files
+        .iter()
+        .map(|f| f.to_string_lossy().trim_start_matches(r"\\?\").to_string())
+        .collect();
+    let c = codegen::emit(&program, profile, debug.then_some(&paths[..]));
     let mut link = Vec::new();
     if !loader.program.sources.is_empty() {
         link.extend(["-x".to_string(), "none".to_string()]);
@@ -291,7 +328,10 @@ fn cc(c: &str, out: &Path, extra: &[String], link: Option<&[String]>) -> Result<
     let base = c_compiler();
     let compiler = base.join(" ");
     let mut cmd = Command::new(&base[0]);
-    cmd.args(&base[1..]).args(["-std=gnu11", "-O2", "-w"]).args(extra);
+    // `-g` in `extra` asks for a debugger build: keep symbols and do not optimize.
+    let debug = extra.iter().any(|a| a == "-g");
+    cmd.args(base[1..].iter().filter(|a| !(debug && *a == "-s")));
+    cmd.args(["-std=gnu11", if debug { "-O0" } else { "-O2" }, "-w"]).args(extra);
     if let Ok(flags) = std::env::var("OOFLAGS") {
         cmd.args(flags.split_whitespace());
     }
@@ -311,6 +351,100 @@ fn cc(c: &str, out: &Path, extra: &[String], link: Option<&[String]>) -> Result<
     written.map_err(|e| e.to_string())
 }
 
+/// Where built programs are kept for `run`. `OOPHAGA_CACHE=off` turns it off.
+fn cache_dir() -> Option<PathBuf> {
+    let var = |n: &str| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = match var("OOPHAGA_CACHE") {
+        Some(d) if d.as_os_str() == "off" => return None,
+        Some(d) => d,
+        None if cfg!(windows) => var("LOCALAPPDATA")?.join("Oophaga-cache"),
+        None => var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|h| h.join(".cache")))?.join("oophaga"),
+    };
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// Covers everything that goes into the build: code, compiler and settings.
+fn fingerprint(c: &str, flags: &[String], link: &[String]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let settings = [c_compiler(), flags.to_vec(), link.to_vec(), vec![std::env::var("OOFLAGS").unwrap_or_default()]].concat();
+    for part in settings.iter().map(String::as_str).chain([c]) {
+        for b in part.bytes().chain([0]) {
+            hash = (hash ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    hash
+}
+
+/// Keeps the newest few dozen programs.
+fn prune(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<_> = entries.filter_map(|e| e.ok()).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    if files.len() > 40 {
+        files.sort();
+        for (_, path) in &files[..files.len() - 40] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// `fmt file...` rewrites; `--check` only reports; `-` formats standard input.
+fn format_files(args: &[String]) -> Result<i32, String> {
+    let check = args.iter().any(|a| a == "--check");
+    let files: Vec<&String> = args.iter().filter(|a| *a != "--check").collect();
+    if files.is_empty() {
+        return Err("usage: oophaga fmt [--check] <file.ooph>...   or   oophaga fmt -".into());
+    }
+    let mut changed = 0;
+    for name in files {
+        if name == "-" {
+            let src = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+            print!("{}", fmt::format(&src)?);
+            continue;
+        }
+        if !name.ends_with(".ooph") {
+            return Err(format!("{name}: source files must end in .ooph"));
+        }
+        let src = std::fs::read_to_string(name).map_err(|e| format!("{name}: {e}"))?;
+        let out = fmt::format(&src).map_err(|e| format!("{name}: {e}"))?;
+        if out != src.replace("\r\n", "\n") {
+            changed += 1;
+            println!("{}{name}", if check { "needs formatting: " } else { "formatted " });
+            if !check {
+                std::fs::write(name, out).map_err(|e| format!("{name}: {e}"))?;
+            }
+        }
+    }
+    Ok(i32::from(check && changed > 0))
+}
+
+/// Prints `label<TAB>kind<TAB>detail` lines for the cursor position.
+fn suggest(args: &[String]) -> Result<i32, String> {
+    let [file, line, column] = args else { return Err("usage: oophaga complete <file.ooph> <line> <column>  (text on stdin)".into()) };
+    let number = |s: &String| s.parse::<usize>().map_err(|_| "line and column are numbers".to_string());
+    let (line, column) = (number(line)?, number(column)?);
+    let src = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+    let path = PathBuf::from(file);
+    let mut loader = Loader::default();
+    if let Ok(full) = path.canonicalize() {
+        loader.buffer = Some((full, complete::without_line(&src, line)));
+    }
+    // Problems elsewhere in the project must not stop suggestions.
+    if loader.load(&path).is_err() && loader.program.funcs.is_empty() && loader.program.types.is_empty() {
+        // A file that was never saved, or one whose imports are broken.
+        let text = complete::without_line(&src, line);
+        if let Ok(tokens) = lexer::lex(&text, 0) {
+            let _ = parser::Parser::new(tokens).file(&mut loader.program);
+        }
+    }
+    let c_names = loader.c_headers.iter().map(|h| (h.alias.clone(), cimport::names(&h.include))).collect();
+    let world = complete::World { program: &loader.program, c_names };
+    for i in world.complete(&src, line, column) {
+        println!("{}\t{}\t{}", i.label, i.kind, i.detail);
+    }
+    Ok(0)
+}
+
 fn real_main() -> Result<i32, String> {
     let mut args = std::env::args().skip(1);
     let first = args.next().ok_or(USAGE)?;
@@ -325,8 +459,20 @@ fn real_main() -> Result<i32, String> {
         }
         _ => {}
     }
+    if ["add", "install", "remove"].contains(&first.as_str()) {
+        let rest: Vec<String> = args.collect();
+        package::command(&first, &rest)?;
+        return Ok(0);
+    }
+    if first == "complete" {
+        return suggest(&args.collect::<Vec<_>>());
+    }
+    if first == "fmt" {
+        return format_files(&args.collect::<Vec<_>>());
+    }
     let (mut out, mut profile, mut heap) = (None, Profile::Managed, None);
     let mut passed = Vec::new();
+    let mut debug = first == "debug";
     // `oophaga file.ooph a b` runs the file and hands it `a b`.
     let (cmd, file) = if first.ends_with(".ooph") {
         passed = args.by_ref().collect();
@@ -336,7 +482,11 @@ fn real_main() -> Result<i32, String> {
     };
     while let Some(flag) = args.next() {
         // Everything after `--` belongs to the program being run.
-        if flag == "--" && cmd == "run" {
+        if flag == "--debug" && cmd == "build" {
+            debug = true;
+            continue;
+        }
+        if flag == "--" && (cmd == "run" || cmd == "debug") {
             passed = args.by_ref().collect();
             break;
         }
@@ -355,20 +505,23 @@ fn real_main() -> Result<i32, String> {
             _ => return Err(USAGE.into()),
         }
     }
-    if !["build", "run", "check", "emit-c", "emit-asm"].contains(&cmd.as_str()) {
+    if !["build", "run", "check", "emit-c", "emit-asm", "debug"].contains(&cmd.as_str()) {
         return Err(USAGE.into());
     }
     if file.extension().map_or(true, |e| e != "ooph") {
         return Err("source files must end in .ooph".into());
     }
-    if cmd == "run" && profile == Profile::BareMetal {
+    if (cmd == "run" || cmd == "debug") && profile == Profile::BareMetal {
         return Err("a bare-metal program cannot be run here; use 'build' and link it for your device".into());
     }
-    let Built { c, link } = compile(&file, profile, cmd == "run" || cmd == "build" && profile != Profile::BareMetal)?;
+    let Built { c, link } = compile(&file, profile, cmd == "run" || cmd == "debug" || cmd == "build" && profile != Profile::BareMetal, debug)?;
 
     let mut flags = Vec::new();
     if let Some(n) = heap {
         flags.push(format!("-DOO_HEAP_SIZE={n}"));
+    }
+    if debug {
+        flags.push("-g".into());
     }
     let bare = profile == Profile::BareMetal;
     if bare {
@@ -387,14 +540,40 @@ fn real_main() -> Result<i32, String> {
         }
         "emit-asm" => cc(&c, &out.unwrap_or_else(|| stem.with_extension("s")), &with("-S"), None)?,
         "build" if bare => cc(&c, &out.unwrap_or_else(|| stem.with_extension("o")), &with("-c"), None)?,
+        "debug" => {
+            let exe = PathBuf::from(format!("{}-debug", stem.display())).with_extension(exe_ext);
+            cc(&c, &exe, &flags, Some(&link))?;
+            let exe = std::env::current_dir().map_err(|e| e.to_string())?.join(exe);
+            for (debugger, separator) in [("gdb", "--args"), ("lldb", "--")] {
+                if Command::new(debugger).arg("--version").output().is_ok() {
+                    let status = Command::new(debugger).arg(separator).arg(&exe).args(&passed).status().map_err(|e| e.to_string())?;
+                    return Ok(status.code().unwrap_or(1));
+                }
+            }
+            println!("Built {} for debugging. Install gdb or lldb, or open it in your editor's debugger.", exe.display());
+        }
         "build" => cc(&c, &out.unwrap_or_else(|| stem.with_extension(exe_ext)), &flags, Some(&link))?,
         _ => {
-            let exe = std::env::temp_dir()
-                .join(format!("oophaga-run-{}", std::process::id()))
-                .with_extension(exe_ext);
-            cc(&c, &exe, &flags, Some(&link))?;
+            // Own C files can include headers we cannot see, so never reuse those.
+            let cache = if link.iter().any(|a| a == "none") { None } else { cache_dir() };
+            let exe = match &cache {
+                Some(dir) => dir.join(format!("{:016x}", fingerprint(&c, &flags, &link))),
+                None => std::env::temp_dir().join(format!("oophaga-run-{}", std::process::id())),
+            };
+            let exe = exe.with_extension(exe_ext);
+            if cache.is_none() || !exe.is_file() {
+                // Build under another name so a half-written program is never run.
+                let partial = exe.with_extension(format!("{}.tmp", std::process::id()));
+                cc(&c, &partial, &flags, Some(&link))?;
+                std::fs::rename(&partial, &exe).map_err(|e| e.to_string())?;
+                if let Some(dir) = &cache {
+                    prune(dir);
+                }
+            }
             let status = Command::new(&exe).args(&passed).status().map_err(|e| e.to_string());
-            let _ = std::fs::remove_file(&exe);
+            if cache.is_none() {
+                let _ = std::fs::remove_file(&exe);
+            }
             return Ok(status?.code().unwrap_or(1));
         }
     }

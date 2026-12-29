@@ -1,0 +1,2 @@
+// expect: overlaps an earlier
+func main() -> void { match 1 { case 1..5 then { } case 5..9 then { } } }

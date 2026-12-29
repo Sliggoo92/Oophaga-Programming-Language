@@ -1,0 +1,2 @@
+// expect: uses no outer variables
+extern func f(h: func() -> void) -> void; func main() -> void { var x: int = 1; f(func() -> void { print(x); }); }

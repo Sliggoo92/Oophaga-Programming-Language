@@ -26,6 +26,30 @@ pub fn diverges(body: &[I]) -> bool {
     })
 }
 
+/// Where a statement starts, if it has code of its own.
+fn position(s: &S) -> Option<Pos> {
+    Some(match s {
+        S::Var(d) => d.pos,
+        S::Expr(e) | S::If(e, ..) | S::While(e, _) => e.pos,
+        S::For { pos, .. } | S::Foreach { pos, .. } | S::Match { pos, .. } => *pos,
+        S::Break(p) | S::Continue(p) | S::Return(_, p) | S::Defer(_, p) => *p,
+        S::Block(_) | S::DoWhile(..) => return None,
+    })
+}
+
+/// The number behind an integer or character literal.
+fn constant(e: &ast::Expr) -> Option<i128> {
+    match &e.kind {
+        A::Int(v) => Some(*v as i128),
+        A::Char(c) => Some(*c as i128),
+        A::Neg(a) => match a.kind {
+            A::Int(v) => Some(-(v as i128)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn var(name: &str, ty: Ty) -> Expr {
     Expr { ty, kind: E::Load(Box::new(Place::Var(name.into()))) }
 }
@@ -35,8 +59,12 @@ impl<'a> Checker<'a> {
         ctx.scopes.push(HashMap::new());
         let mut out = Vec::new();
         for s in body {
+            let line = position(s);
             match self.stmt(s, ctx) {
-                Ok(i) => out.push(i),
+                Ok(i) => {
+                    out.extend(line.map(|p| I::Line(p.at())));
+                    out.push(i);
+                }
                 Err(e) => {
                     if self.errors.len() < 20 && !self.errors.iter().any(|x| x.msg == e.msg && x.pos.at() == e.pos.at()) {
                         self.errors.push(e);
@@ -214,6 +242,8 @@ impl<'a> Checker<'a> {
         }
 
         let mut seen = HashSet::new();
+        // Integer and character values already covered, as inclusive spans.
+        let mut spans: Vec<(i128, i128)> = Vec::new();
         let mut arms: Vec<(Expr, Vec<I>)> = Vec::new();
         for (patterns, body) in cases {
             ctx.scopes.push(HashMap::new());
@@ -284,7 +314,31 @@ impl<'a> Checker<'a> {
                         _ => return err(p.pos, "expected one name in the pattern, alone in its 'case'"),
                     }
                     (name.to_string(), op(BOOL, test, vec![var(&tmp, ty)]))
+                } else if let A::Range(lo, hi) = &p.kind {
+                    if !(self.t.is_int(ty) || ty == CHAR) {
+                        return err(p.pos, "ranges work with integers and characters");
+                    }
+                    let (Some(a), Some(b)) = (constant(lo), constant(hi)) else {
+                        return err(p.pos, "both ends of a range must be literals");
+                    };
+                    if a > b {
+                        return err(p.pos, "a range starts with its smaller end");
+                    }
+                    if spans.iter().any(|&(x, y)| a <= y && x <= b) {
+                        return err(p.pos, "this range overlaps an earlier 'case'");
+                    }
+                    spans.push((a, b));
+                    let low = self.require(lo, ty, ctx)?;
+                    let high = self.require(hi, ty, ctx)?;
+                    let test = op(BOOL, "({0} >= {1} && {0} <= {2})", vec![var(&tmp, ty), low, high]);
+                    (format!("{a}..{b}"), test)
                 } else {
+                    if let Some(v) = constant(p).filter(|_| self.t.is_int(ty) || ty == CHAR) {
+                        if spans.iter().any(|&(x, y)| x <= v && v <= y) {
+                            return err(p.pos, "duplicate 'case' value");
+                        }
+                        spans.push((v, v));
+                    }
                     let literal = match &p.kind {
                         A::Int(_) | A::Str(_) | A::Char(_) | A::Bool(_) => true,
                         A::Neg(a) => matches!(a.kind, A::Int(_)),

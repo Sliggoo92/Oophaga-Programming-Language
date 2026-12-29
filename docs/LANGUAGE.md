@@ -1,4 +1,4 @@
-# Oophaga language and API reference (compiler 0.6.0)
+# Oophaga language and API reference (compiler 0.3.0)
 
 Every block that contains `func main` is compiled by the test suite.
 
@@ -65,9 +65,12 @@ func main() -> void {
 ```
 
 Operators: `+ - * / %`, `^` (power), `== <> < > <= >=`, `and or not`,
-`= += -= *=`, and `++ --` as statements. There are no implicit conversions.
+`= += -= *=`, and `++ --` as statements. Bit operators are in section 18. There are no implicit conversions.
 
 `match` works on integers, `char`, `string`, `bool`, enums, optionals and results.
+A case can be a range such as `case 1..10` or `case 'a'..'z'`, with both ends included.
+Ranges work on integers and characters and may not overlap.
+
 There is no fall-through. Enum, `bool`, optional and result matches must cover every case
 or have `else`.
 
@@ -97,9 +100,12 @@ or have `else`.
 | `toChar()` | integers |
 | `abs()` | signed integers, floats, `decimal` |
 | `min(x)`, `max(x)` | numbers of the same type |
-| `sqrt() floor() ceil() round()` | `float`, `double` |
+| `sqrt()` | `float`, `double` |
+| `floor() ceil() round() trunc()` | `float`, `double`, `decimal` |
 
-Out-of-range conversions stop the program. Converting to an integer drops any fraction.
+A conversion that would lose something stops the program: a value out of range, or a fraction when
+converting to an integer. Say what you mean first with `round()`, `floor()`, `ceil()` or `trunc()`:
+`price.round().toInt()`.
 
 ### Strings
 Join with `+` and `+=`. Both sides must be strings, so call `toString()` on other values.
@@ -329,10 +335,13 @@ An `as` name is a label for the compiler, not a variable: it cannot be stored or
 | Profile | Memory | Needs |
 |---|---|---|
 | `managed` (default) | garbage collected | C library |
-| `embedded` | fixed pool (64 KB unless `--heap`), never freed | C library |
-| `bare-metal` | same fixed pool | no C library |
+| `embedded` | garbage collected, inside a fixed pool (64 KB unless `--heap`) | C library |
+| `bare-metal` | the same | no C library |
 
-Allocate up front on `embedded` and `bare-metal`, because nothing is reclaimed.
+Memory is freed on every profile. On `embedded` and `bare-metal` the collector runs when the pool
+fills, which pauses the program briefly, so allocate up front in timing-critical code. Do not
+allocate inside interrupt handlers. The pool holds small blocks in 512-byte pages, so a few kilobytes
+of it go to bookkeeping and part-filled pages.
 
 For `bare-metal`, `build` writes an object file. Your startup code calls
 `int oophaga_main(void)` and you supply:
@@ -457,8 +466,28 @@ Extra search folders go in `OOFLAGS`, for example `OOFLAGS="-I/opt/include -L/op
 | struct | a struct with `new name()` and `new name(all, fields)` |
 | array field `int tag[2]` | fields `tag_0`, `tag_1` |
 
-**Not brought in:** callbacks, variadic functions such as `printf`, inline functions, macros that take
+**Not brought in:** variadic functions such as `printf`, inline functions, macros that take
 arguments, unions and bit fields. Using one gives an error saying why. Wrap it in a small C file.
+
+### Callbacks
+
+Where C takes a function pointer, pass a named function, a lambda that uses no outer variables,
+or `null`. This works with imported headers and with `extern func f(h: func(int) -> void) -> void;`.
+
+```ooph
+import "stdlib.h" as std;
+
+func goodbye() -> void { print("bye"); }
+
+func main() -> void {
+    std.atexit(goodbye);
+    print("working");
+}
+```
+
+A callback may take numbers, pointers, structs and strings (copied), but cannot return a string.
+It must be called on a thread Oophaga started, so libraries that call from their own threads,
+such as audio callbacks, are not supported. A runtime error inside a callback ends the program.
 
 **C code is not checked.** Passing a short array where C expects a long one can corrupt memory.
 C must not keep a pointer to an Oophaga array or string after a call returns, because the garbage
@@ -523,7 +552,89 @@ func main() -> void {
 }
 ```
 
-## 18. Not available yet
+## 18. Bit operators
 
-A package manager, a debugger, autocomplete, encrypted or binary networking, binary files,
-generic methods, callbacks from C, and `Set` or `List` types.
+For integers only. Both sides have the same type, except a shift count, which may be any integer.
+
+| Operator | Meaning |
+|---|---|
+| `a & b`, `a \| b` | and, or |
+| `a xor b` | exclusive or (`^` is power) |
+| `~a` | flip every bit |
+| `a << n`, `a >> n` | shift; `>>` keeps the sign of signed numbers |
+| `&= \|= <<= >>=` | the assigning forms |
+
+From loosest to tightest: comparisons, `|`, `xor`, `&`, shifts, `+ -`. So `x & 1 == 1` tests a bit.
+Bits shifted off the end are dropped. A shift count below 0 or at least the type's width stops
+the program. Numbers can be written as `0xFF` or `0b1010`, with `_` to group digits.
+
+## 19. Formatted strings
+
+A string starting with `$` may hold values in braces.
+
+```ooph
+func main() -> void {
+    var name: string = "Frog";
+    var price: decimal = 3.5;
+    print($"{name} costs {price:.2}");
+    print($"[{42:6}] [{42:-6}] [{42:06}] {255:x} {5:08b}");
+}
+```
+
+| Format | Result |
+|---|---|
+| `{x:6}`, `{x:-6}` | padded to 6 characters, on the left or right |
+| `{x:06}` | padded with zeros (numbers) |
+| `{x:.2}`, `{x:8.2}` | decimal places (`float`, `double`, `decimal`) |
+| `{x:x}`, `{x:X}`, `{x:b}` | hexadecimal or binary (integers) |
+
+Write `{{` and `}}` for actual braces. Ordinary strings leave braces alone.
+Places on floating point are not available on `bare-metal`.
+
+## 20. Libraries
+
+A library is a folder or git repository with `lib.ooph` (or `<name>.ooph`) at its top.
+Give it `namespace name;` so its names cannot clash with yours, and `export` what others may use.
+
+    oophaga add https://github.com/someone/physics        add it and fetch it
+    oophaga add https://github.com/someone/physics#v1.2   a tag, branch or commit
+    oophaga add ../my-library                             a local folder
+    oophaga install                                       fetch everything listed
+    oophaga remove physics
+
+Then:
+
+```
+import "physics" as physics;
+```
+
+`add` records the exact commit in `oophaga.toml`; keep that file in git and leave
+`oophaga_modules/` out. Libraries may list their own libraries. Two that want different versions of
+the same one are an error until your project picks. **A library is code that runs on your machine**,
+including any C files it imports, so only add ones you trust. Fetching needs `git`.
+
+## 21. Tools
+
+    oophaga fmt app.ooph            tidy indentation and spacing
+    oophaga fmt --check app.ooph    report without changing (for CI)
+    oophaga debug app.ooph          build and open in gdb or lldb
+    oophaga build app.ooph --debug  build for any debugger
+
+The formatter keeps your line breaks and comments. It refuses to write anything that would change
+the program's tokens.
+
+In the debugger, set breakpoints by file and line (`break app.ooph:12`), step with `next` and `step`,
+and print locals by name. A name used twice in one function shows with a number, such as `v7_i`.
+Text shows as a C string; objects show as addresses.
+
+The VS Code extension in `editor/vscode/` gives autocomplete, formatting, error underlines and
+breakpoints. Autocomplete follows written types, so it may offer nothing after a more complex
+expression.
+
+`oophaga file.ooph` reuses the last build when nothing has changed. Set `OOPHAGA_CACHE=off` to
+stop that, or to a folder to choose where builds are kept.
+
+## 22. Not available yet
+
+A central package index, rich debugger views, encrypted or binary networking, binary files,
+generic methods, callbacks that carry captured values, and `Set` or `List` types.

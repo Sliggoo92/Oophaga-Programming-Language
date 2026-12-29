@@ -1,0 +1,2 @@
+// expect: duplicate 'case'
+func main() -> void { match 1 { case 1..5 then { } case 3 then { } } }

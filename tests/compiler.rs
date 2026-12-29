@@ -15,7 +15,7 @@ fn compiler() -> Command {
 
 const EXAMPLES: &[&str] = &[
     "hello", "tour", "edges", "objects", "collections", "modules/main", "api", "strings", "lambdas", "namespaces/main",
-    "threads", "network", "ffi/main", "trees", "text", "cimport/main", "modules/use_bank",
+    "threads", "network", "ffi/main", "trees", "text", "churn", "bits", "formatting", "ranges", "callbacks/main", "cimport/main", "modules/use_bank",
 ];
 
 fn run_examples(profile: &str, flags: &str) {
@@ -58,7 +58,7 @@ fn bare_metal_object_links_and_runs() {
     let dir = std::env::temp_dir().join(format!("oo-bare-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = |n: &str| dir.join(n).to_str().unwrap().to_string();
-    std::fs::write(path("p.ooph"), "class C { export var n: int = 41; } func main() -> int { var c: C = new C(); var a: int[] = [1]; a.add(c.n + a[0]); a.sort(); var s: string = \"n=\" + a[1].toString(); assert(s.split(\"=\").join(\":\") == \"n:42\"); print(a[1]); print(1.5); return 0; }").unwrap();
+    std::fs::write(path("p.ooph"), "class C { export var n: int = 41; } func main() -> int { var c: C = new C(); for i: int = 1 to 20000 { var t: C = new C(); var s2: string = \"x\" + i.toString(); } var a: int[] = [1]; a.add(c.n + a[0]); a.sort(); var s: string = \"n=\" + a[1].toString(); assert(s.split(\"=\").join(\":\") == \"n:42\"); print(a[1]); print(1.5); return 0; }").unwrap();
     let out = oophagac(&["check", &path("p.ooph"), "--profile", "bare-metal"]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("floating-point"));
     let src = std::fs::read_to_string(path("p.ooph")).unwrap().replace(" print(1.5);", "");
@@ -108,6 +108,9 @@ fn runtime_errors_are_reported() {
         ("var a: decimal = 9000000000000.0; print(a * a);", "decimal overflow"),
         ("var s: string = \"ab\"; print(s[2]);", "index out of range"),
         ("print(random(2, 1));", "low <= high"),
+        ("var a: double = 2.9; print(a.toInt());", "drop the fraction"),
+        ("var a: decimal = 2.5; print(a.toInt());", "drop the fraction"),
+        ("var n: int = 32; print(1 << n);", "shift count out of range"),
     ];
     for (i, (body, want)) in cases.iter().enumerate() {
         let path = std::env::temp_dir().join(format!("oo-rt-{}-{i}.ooph", std::process::id()));
@@ -181,4 +184,59 @@ fn several_errors_are_reported_together() {
 fn a_bare_file_name_runs_it() {
     let out = oophagac(&["examples/hello.ooph"]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello from Oophaga!\n");
+}
+
+fn with_input(args: &[&str], input: &str) -> String {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = compiler().args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned()
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("oo-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn formatting_tidies_without_changing_meaning() {
+    let messy = "func main()->void{\nvar b:Box<Box<int>> ; // note\nif a<b then{x>>=1;}\nprint( -1+2 );\n}\n";
+    let tidy = "func main() -> void {\n    var b: Box<Box<int>>; // note\n    if a < b then { x >>= 1; }\n    print(-1 + 2);\n}\n";
+    assert_eq!(with_input(&["fmt", "-"], messy), tidy);
+    assert_eq!(with_input(&["fmt", "-"], tidy), tidy);
+}
+
+#[test]
+fn completion_follows_declared_types() {
+    let src = "class P { var hp: int; func f() -> string { return \"\"; } }\nfunc main() -> void {\n    var p: P = new P();\n    p.\n    p.f().to\n}\n";
+    let file = scratch("complete").join("a.ooph");
+    let at = |line: &str, col: &str| with_input(&["complete", file.to_str().unwrap(), line, col], src);
+    let members = at("4", "7");
+    assert!(members.contains("hp\tfield\tint") && members.contains("f\tmethod"), "{members}");
+    assert!(at("5", "13").contains("toUpper"));
+}
+
+#[test]
+fn libraries_can_be_added_used_and_removed() {
+    let dir = scratch("package");
+    std::fs::create_dir_all(dir.join("greet")).unwrap();
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::write(dir.join("greet/lib.ooph"), "namespace greet;\nexport func hello() -> string { return \"hi\"; }\n").unwrap();
+    std::fs::write(dir.join("app/main.ooph"), "import \"greet\" as greet;\nfunc main() -> void { print(greet.hello()); }\n").unwrap();
+    let run = |args: &[&str]| compiler().args(args).current_dir(dir.join("app")).output().unwrap();
+    assert!(run(&["add", "../greet"]).status.success());
+    assert_eq!(String::from_utf8_lossy(&run(&["main.ooph"]).stdout), "hi\n");
+    assert!(run(&["remove", "greet"]).status.success());
+    assert!(!dir.join("app/oophaga_modules/greet").exists());
+    assert!(!run(&["check", "main.ooph"]).status.success());
+}
+
+#[test]
+fn debug_builds_point_at_the_source() {
+    let out = scratch("debug").join("p");
+    let built = oophagac(&["build", "examples/tour.ooph", "--debug", "-o", out.to_str().unwrap()]);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
 }

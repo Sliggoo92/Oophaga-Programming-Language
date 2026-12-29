@@ -549,7 +549,16 @@ impl<'a> Checker<'a> {
             let t = self.resolve(te, &ctx)?;
             self.ensure_value(t)?;
             let buffer = matches!(self.t.kind(t), TK::Array(e, _) if self.t.is_numeric(*e));
-            if !buffer && !self.c_compatible(t, false) {
+            if let TK::Fn(inner, out) = self.t.kind(t).clone() {
+                for &x in inner.iter().chain((out != VOID).then_some(&out)) {
+                    self.ensure_value(x)?;
+                }
+                let fine = inner.iter().all(|&x| self.c_compatible(x, false))
+                    && (out == VOID || out != STR && self.c_compatible(out, false));
+                if !fine {
+                    return err(*pos, "a C callback may use numbers, pointers and structs, take strings, but not return them");
+                }
+            } else if !buffer && !self.c_compatible(t, false) {
                 return err(*pos, format!("'{}' cannot be passed to C", self.show(t)));
             }
             params.push(t);

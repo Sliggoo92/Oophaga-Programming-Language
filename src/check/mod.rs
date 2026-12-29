@@ -130,6 +130,7 @@ pub struct Checker<'a> {
     pub dispatchers: Vec<Dispatch>,
     pub next_id: u32,
     pub errors: Vec<Error>,
+    pub callbacks: Vec<(String, Vec<Ty>, Ty)>,
     /// Types named by `is` or `as`.
     pub tested: HashSet<usize>,
     pub externs: Vec<Extern>,
@@ -318,6 +319,7 @@ pub fn check(program: &ast::Program, files: Vec<String>, hosted: bool, managed: 
         dispatchers: Vec::new(),
         next_id: 0,
         errors: Vec::new(),
+        callbacks: Vec::new(),
         tested: HashSet::new(),
         externs: Vec::new(),
         closures: Vec::new(),
@@ -406,6 +408,7 @@ pub fn check(program: &ast::Program, files: Vec<String>, hosted: bool, managed: 
         .collect();
     Ok(ir::Program {
         types: c.t,
+        callbacks: c.callbacks,
         tagged,
         type_tests,
         externs: c.externs,
@@ -446,6 +449,7 @@ impl<'a> Checker<'a> {
             ("oo_print_f64", "printing floating-point values"),
             ("oo_str_f32", "turning floating-point values into text"),
             ("oo_str_f64", "turning floating-point values into text"),
+            ("oo_str_places", "formatting floating-point values"),
             ("oo_parse_f64", "'parseDouble'"),
             ("oo_read_line", "'readLine'"),
             ("oo_read_file", "'readFile'"),

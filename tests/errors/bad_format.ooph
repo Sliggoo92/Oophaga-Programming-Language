@@ -1,0 +1,2 @@
+// expect: is not a format for
+func main() -> void { print($"{1:.2}"); }

@@ -9,11 +9,11 @@ The download includes its own C compiler. You do not need Rust, GCC or anything 
 
 **Linux and macOS**
 
-    curl -fsSL https://github.com/Sliggoo92/Oophaga-Programming-Language/releases/latest/download/install.sh | OOPHAGA_REPO=Sliggoo92/Oophaga-Programming-Language sh
+    curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/install.sh | OOPHAGA_REPO=OWNER/REPO sh
 
 **Windows (PowerShell)**
 
-    $env:OOPHAGA_REPO="Sliggoo92/Oophaga-Programming-Language"; irm https://github.com/Sliggoo92/Oophaga-Programming-Language/releases/latest/download/install.ps1 | iex
+    $env:OOPHAGA_REPO="OWNER/REPO"; irm https://github.com/OWNER/REPO/releases/latest/download/install.ps1 | iex
 
 Or unpack a download and run `./install.sh` (double-click `install.cmd` on Windows).
 Then open a new terminal.
@@ -23,12 +23,15 @@ Then open a new terminal.
     oophaga example.ooph              build and run
     oophaga build example.ooph        make a program
     oophaga check example.ooph        report errors only
+    oophaga fmt example.ooph          tidy the source
+    oophaga debug example.ooph        step through it
+    oophaga add <git url>             add a library
     oophaga --help
 
 ## Publishing a release
 
-Push a tag such as `v0.1.1`. The workflow in `.github/workflows/release.yml` tests the compiler,
-builds the four downloads and publishes them. Replace `Sliggoo92/Oophaga-Programming-Language` above with this repository.
+Push a tag such as `v0.3.0`. The workflow in `.github/workflows/release.yml` tests the compiler,
+builds the four downloads and publishes them. Replace `OWNER/REPO` above with this repository.
 
 ## Working on the compiler
 
@@ -48,6 +51,7 @@ A VS Code extension is in [editor/vscode](editor/vscode/README.md).
 ## Documentation
 
 - [docs/LANGUAGE.md](docs/LANGUAGE.md): language and built-in API reference
+- [docs/DECISIONS.md](docs/DECISIONS.md): choices to review and known limits
 
 ## Layout
 

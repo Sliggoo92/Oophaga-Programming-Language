@@ -1,0 +1,36 @@
+// Bit operators: & | ~ xor << >>
+const LED: uint8 = 1 << 5;
+
+class Register { var value: uint32 = 0; }
+struct Box<T> { var item: T; }
+
+func main() -> void {
+    var port: uint8 = 0b0000_0011;
+    port |= LED;
+    print($"{port:08b}");
+    port &= ~LED;
+    print(port);
+    print(0xF0 | 0x0F);
+    print(6 xor 3);
+    print(1 << 10);
+    print(-16 >> 2);
+    var high: uint32 = 0x8000_0000;
+    print(high >> 31);
+    print(~0);
+    var x: int = 5;
+    print(x & 1 == 1);          // bit operators bind tighter than ==
+    print(1 + 1 << 2);          // and looser than +
+    x <<= 4;
+    print(x);
+    x >>= 2;
+    print(x);
+    var r: Register = new Register();
+    r.value |= 1 << 31;
+    print($"{r.value:X}");
+    var bytes: uint8[] = [0x12, 0x34];
+    var word: uint16 = (bytes[0].toUint16() << 8) | bytes[1].toUint16();
+    print($"0x{word:04x}");
+    var nested: Box<Box<int>>;
+    nested.item.item = 64 >> 3;
+    print(nested.item.item >= 8);
+}

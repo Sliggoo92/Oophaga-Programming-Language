@@ -1,0 +1,37 @@
+// Allocates far more than any fixed pool holds. It only works if memory is freed.
+class Node { var next: Node; var value: int; }
+var kept: Node;
+
+func list(n: int) -> Node {
+    var head: Node;
+    for i: int = 1 to n {
+        var node: Node = new Node();
+        node.value = i;
+        node.next = head;
+        head = node;
+    }
+    return head;
+}
+
+func sum(head: Node) -> int {
+    var total: int = 0;
+    while head <> null then {
+        total += head.value;
+        head = head.next;
+    }
+    return total;
+}
+
+func main() -> void {
+    kept = list(100);
+    var total: int = 0;
+    for round: int = 1 to 2000 {
+        total += sum(list(50));
+        var text: string = $"round {round}";
+        var numbers: int[] = [round, round + 1];
+        var lookup: Dictionary<int, string> = [round: text];
+        assert(lookup[numbers[0]] == text);
+    }
+    print(total);
+    print(sum(kept));
+}

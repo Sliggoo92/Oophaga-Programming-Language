@@ -1,4 +1,4 @@
-# Builds the downloads and publishes them when you push a tag such as v0.6.0.
+# Builds the downloads and publishes them when you push a tag such as v0.3.0.
 name: release
 on:
   push:

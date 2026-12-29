@@ -1,0 +1,2 @@
+// expect: for a brace
+func main() -> void { print($"a } b"); }

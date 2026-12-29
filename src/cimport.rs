@@ -20,7 +20,8 @@ enum CType {
     Struct(String),
     Ptr(Box<CType>, bool),
     Array(Box<CType>, u64),
-    Callback,
+    /// A function pointer; its return and parameter types when they can be read.
+    Callback(Option<Box<(CType, Vec<CType>)>>),
     Bad(&'static str),
 }
 
@@ -389,7 +390,7 @@ impl Header {
     }
 
     /// Stars, a name, and array sizes.
-    fn declarator(&self, t: &[String], i: &mut usize, mut ty: CType, mut is_const: bool) -> (Option<String>, CType) {
+    fn declarator(&mut self, t: &[String], i: &mut usize, mut ty: CType, mut is_const: bool) -> (Option<String>, CType) {
         while *i < t.len() && (t[*i] == "*" || t[*i] == "const") {
             if t[*i] == "*" {
                 ty = CType::Ptr(Box::new(ty), is_const);
@@ -402,10 +403,18 @@ impl Header {
             let inside = skip_group(t, *i);
             let name = t[*i + 2..inside].iter().find(|s| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')).cloned();
             *i = inside;
-            if *i < t.len() && (t[*i] == "(" || t[*i] == "[") {
+            let mut signature = None;
+            if *i < t.len() && t[*i] == "(" {
+                let end = skip_group(t, *i);
+                let (params, variadic) = self.params(&t[*i + 1..end - 1]);
+                if !variadic {
+                    signature = Some(Box::new((ty.clone(), params)));
+                }
+                *i = end;
+            } else if *i < t.len() && t[*i] == "[" {
                 *i = skip_group(t, *i);
             }
-            return (name, CType::Callback);
+            return (name, CType::Callback(signature));
         }
         let mut name = None;
         if *i < t.len() && t[*i].starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
@@ -471,7 +480,7 @@ impl Header {
             if typedef {
                 if t.get(i).map(String::as_str) == Some("(") {
                     i = skip_group(t, i);
-                    self.typedefs.insert(name, CType::Callback);
+                    self.typedefs.insert(name, CType::Callback(None));
                 } else {
                     self.name_struct(&ty, &name);
                     self.typedefs.insert(name, ty);
@@ -642,7 +651,7 @@ impl Builder<'_> {
             let t = match ty {
                 CType::Named(n) => te(*n, pos),
                 CType::PlainChar => te("int8", pos),
-                CType::Ptr(..) | CType::Callback => te("pointer", pos),
+                CType::Ptr(..) | CType::Callback(_) => te("pointer", pos),
                 CType::Struct(k) => te(self.structure(k)?, pos),
                 _ => return Err(format!("'{short}' has a field that cannot be represented")),
             };
@@ -691,7 +700,28 @@ impl Builder<'_> {
                 CType::Named(n) if !matches!(*n, "uint8" | "int8" | "bool") => array_of(n, pos),
                 _ => te("pointer", pos),
             },
-            CType::Callback => return Err("takes a callback, which is not supported yet".into()),
+            CType::Callback(Some(signature)) => {
+                let (ret, params) = &**signature;
+                let mut args = Vec::new();
+                for p in params {
+                    // Inside a callback, pointers stay pointers apart from text.
+                    args.push(match p {
+                        CType::Ptr(inner, true) if matches!(**inner, CType::PlainChar) => te("string", pos),
+                        CType::Ptr(..) => te("pointer", pos),
+                        CType::Callback(_) => return Err("takes a callback that itself takes a callback".into()),
+                        other => self.param(other)?,
+                    });
+                }
+                args.push(match ret {
+                    CType::Void => te("void", pos),
+                    CType::Ptr(..) => te("pointer", pos),
+                    other => self.param(other)?,
+                });
+                let mut t = te("func", pos);
+                t.args = args;
+                t
+            }
+            CType::Callback(None) => return Err("takes a callback whose type cannot be read".into()),
             CType::Bad(why) => return Err((*why).into()),
             CType::Void | CType::Array(..) => return Err("has a parameter that cannot be represented".into()),
         })
@@ -871,6 +901,16 @@ pub fn import(include: &str, alias: &str, used: &BTreeSet<String>, pos: Pos) -> 
         }
     }
     Ok(b.out)
+}
+
+/// Every name a header offers, for editor suggestions.
+pub fn names(include: &str) -> Vec<String> {
+    let Ok(h) = Header::read(include) else { return Vec::new() };
+    let mut out: Vec<String> = h.funcs.keys().chain(h.enums.keys()).chain(h.macros.iter()).chain(h.public.values()).cloned().collect();
+    out.retain(|n| !n.starts_with('_'));
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The linker arguments for a header's library, if one can be found.

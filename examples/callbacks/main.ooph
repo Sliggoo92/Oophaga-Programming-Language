@@ -1,0 +1,24 @@
+// C calling back into Oophaga.
+import "events.h" as events;
+import "stdlib.h" as std;
+
+var total: int = 0;
+var names: string[] = [];
+
+func add(value: int) -> void { total += value; }
+func multiply(a: int, b: int) -> int { return a * b; }
+func remember(name: string, index: int) -> void { names.add($"{index}:{name}"); }
+func manhattan(p: events.Point) -> int { return p.x.abs() + p.y.abs(); }
+func goodbye() -> void { print($"goodbye, total was {total}"); }
+
+func main() -> void {
+    std.atexit(goodbye);
+    events.repeat(5, add);
+    print(total);
+    print(events.combine(6, 7, multiply));
+    print(events.combine(6, 7, func(a: int, b: int) -> int { return a - b; }));
+    events.each_name(remember);
+    print(names.join(" "));
+    print(events.measure(new events.Point(3, -4), manhattan));
+    events.maybe(null);
+}

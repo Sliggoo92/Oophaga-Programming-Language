@@ -1,0 +1,21 @@
+// $ strings put values straight into text.
+enum Color { Red, Green }
+
+func main() -> void {
+    var name: string = "Frog";
+    var score: int = 42;
+    var price: decimal = 19.995;
+    var ratio: double = 2.0 / 3.0;
+    var ages: Dictionary<string, int> = ["Ann": 30];
+
+    print($"{name} scored {score} points");
+    print($"next: {score + 1}, braces: {{}}");
+    print($"[{score:6}] [{-7:06}] [{name:-8}] [{name:8}]");
+    print($"{price:.2} {price:.0} {price} {-price:.1}");
+    print($"{ratio:.3} [{ratio:10.2}]");
+    print($"Ann is {ages["Ann"]}, {if score > 1 then "yes" else "no"}");
+    print($"{Color.Green} {true} {'x'} {name.toUpper()}");
+    print($"{255:x} {255:X} {5:b} {-1:x}");
+    print($"");
+    print($"{score}");
+}

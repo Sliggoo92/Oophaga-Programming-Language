@@ -96,122 +96,343 @@ OO_FN void *oo_nn(const void *p, int at) {
 OO_FN inline void oo_stack_check(void) {
 #ifdef OO_STACK_MAX
     char here;
-    if ((uintptr_t)oo_stack_base - (uintptr_t)&here > OO_STACK_MAX) oo_fail("stack overflow (recursion too deep)", 0);
+    uintptr_t base = (uintptr_t)oo_stack_base, now = (uintptr_t)&here;
+    if (now < base && base - now > OO_STACK_MAX) oo_fail("stack overflow (recursion too deep)", 0);
 #endif
 }
 
 /* ---- memory ---- */
 typedef struct { int32_t id; bool gone; } oo_obj;
 
-#ifdef OO_PROFILE_MANAGED
-/* A small conservative mark-and-sweep collector. */
-OO_FN void oo_forget_texts(void);
+/* A mark-and-sweep collector over pages. Each page holds slots of one size, so
+   the start of a block is found by arithmetic. Large blocks take a run of whole
+   pages. The managed profile adds regions as it grows; embedded and bare-metal
+   work inside one fixed pool. Pointers on the stack, in globals and inside live
+   blocks keep their targets alive. */
 #ifndef OO_GC_MIN
-#define OO_GC_MIN (1u << 20)
+#define OO_GC_MIN (4u << 20)
 #endif
-typedef struct { char *p; size_t n; bool mark; } oo_block;
-static OO_TLS oo_block *oo_blocks;
-static OO_TLS size_t oo_count, oo_cap, oo_since, oo_live, *oo_todo, oo_ntodo;
-static OO_TLS struct { const void *p; size_t n; } *oo_roots;
-static OO_TLS size_t oo_nroots, oo_croots;
-
-OO_FN void oo_root(const void *p, size_t n) {
-    if (oo_nroots == oo_croots) {
-        oo_croots = oo_croots * 2 + 16;
-        oo_roots = realloc(oo_roots, oo_croots * sizeof *oo_roots);
-        if (!oo_roots) oo_fail("out of memory", 0);
-    }
-    oo_roots[oo_nroots].p = p;
-    oo_roots[oo_nroots++].n = n;
-}
-OO_FN int oo_by_address(const void *a, const void *b) {
-    uintptr_t x = (uintptr_t)((const oo_block *)a)->p, y = (uintptr_t)((const oo_block *)b)->p;
-    return (x > y) - (x < y);
-}
-OO_FN void oo_mark(uintptr_t v) {
-    size_t lo = 0, hi = oo_count;
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        if ((uintptr_t)oo_blocks[mid].p <= v) lo = mid + 1; else hi = mid;
-    }
-    if (!lo) return;
-    oo_block *b = &oo_blocks[lo - 1];
-    if (v - (uintptr_t)b->p < b->n && !b->mark) {
-        b->mark = true;
-        oo_todo[oo_ntodo++] = lo - 1;
-    }
-}
-static __attribute__((noinline, unused, no_sanitize_address)) void oo_scan(const char *lo, const char *hi) {
-    lo = (const char *)(((uintptr_t)lo + sizeof(void *) - 1) & ~(uintptr_t)(sizeof(void *) - 1));
-    for (; lo + sizeof(void *) <= hi; lo += sizeof(void *)) oo_mark(*(const uintptr_t *)lo);
-}
-static __attribute__((noinline, unused)) void oo_scan_stack(void) {
-    volatile char here = 0;
-    oo_scan((const char *)&here, oo_stack_base);
-}
-static __attribute__((noinline, unused)) void oo_collect(void) {
-    __builtin_unwind_init(); /* spill registers so the scan sees them */
-    qsort(oo_blocks, oo_count, sizeof *oo_blocks, oo_by_address);
-    oo_todo = malloc((oo_count + 1) * sizeof *oo_todo);
-    if (!oo_todo) oo_fail("out of memory", 0);
-    oo_ntodo = 0;
-    oo_scan_stack();
-    for (size_t i = 0; i < oo_nroots; i++)
-        oo_scan(oo_roots[i].p, (const char *)oo_roots[i].p + oo_roots[i].n);
-    while (oo_ntodo) {
-        oo_block b = oo_blocks[oo_todo[--oo_ntodo]];
-        oo_scan(b.p, b.p + b.n);
-    }
-    size_t kept = 0;
-    oo_live = 0;
-    for (size_t i = 0; i < oo_count; i++) {
-        if (oo_blocks[i].mark) {
-            oo_blocks[i].mark = false;
-            oo_live += oo_blocks[i].n;
-            oo_blocks[kept++] = oo_blocks[i];
-        } else {
-            free(oo_blocks[i].p);
-        }
-    }
-    oo_count = kept;
-    oo_forget_texts(); /* freed memory may be reused */
-    oo_since = 0;
-    free(oo_todo);
-}
-OO_FN void *oo_alloc(size_t n) {
-    if (!n) n = 1;
-    if (oo_since >= OO_GC_MIN && oo_since >= oo_live) oo_collect();
-    if (oo_count == oo_cap) {
-        oo_cap = oo_cap * 2 + 64;
-        oo_blocks = realloc(oo_blocks, oo_cap * sizeof *oo_blocks);
-        if (!oo_blocks) oo_fail("out of memory", 0);
-    }
-    char *p = calloc(1, n);
-    if (!p) { oo_collect(); p = calloc(1, n); }
-    if (!p) oo_fail("out of memory", 0);
-    oo_blocks[oo_count].p = p;
-    oo_blocks[oo_count].n = n;
-    oo_blocks[oo_count++].mark = false;
-    oo_since += n;
-    return p;
-}
-#else
-/* Embedded and bare-metal: a fixed pool that is never reclaimed. */
 #ifndef OO_HEAP_SIZE
 #define OO_HEAP_SIZE 65536
 #endif
-static _Alignas(16) unsigned char oo_heap[OO_HEAP_SIZE];
-static size_t oo_used;
-OO_FN void *oo_alloc(size_t n) {
-    if (n > OO_HEAP_SIZE) oo_fail("out of memory", 0);
-    n = (n + 15) & ~(size_t)15;
-    if (!n) n = 16;
-    if (n > OO_HEAP_SIZE - oo_used) oo_fail("out of memory", 0);
-    void *p = oo_heap + oo_used;
-    oo_used += n;
-    return p;
+#ifdef OO_PROFILE_MANAGED
+#define OO_PAGE 8192u
+#define OO_REGION (4u << 20)
+#define OO_CLASSES 14
+static const uint16_t oo_sizes[OO_CLASSES] = {16, 32, 48, 64, 80, 96, 128, 192, 256, 384, 512, 1024, 2048, 4096};
+#else
+#define OO_PAGE 512u
+#define OO_CLASSES 8
+static const uint16_t oo_sizes[OO_CLASSES] = {16, 32, 48, 64, 96, 128, 192, 256};
+#endif
+#define OO_SLOTS (OO_PAGE / 16)
+#define OO_WORDS ((OO_SLOTS + 31) / 32)
+#define OO_LARGE 0xFF
+
+typedef struct {
+    uint32_t used[OO_WORDS], mark[OO_WORDS];
+    uint32_t pages;  /* large block: its length; continuation: distance back */
+    uint8_t kind;    /* 0 free, 1.. a size class, OO_LARGE, OO_LARGE - 1 continuation */
+} oo_page;
+typedef struct {
+    unsigned char *base;
+    uint32_t count, free;
+    uint32_t hint;  /* where to start looking for free pages */
+    oo_page *page;
+} oo_region;
+typedef struct oo_slot { struct oo_slot *next; } oo_slot;
+
+static OO_TLS oo_slot *oo_free_list[OO_CLASSES];
+static OO_TLS size_t oo_since, oo_live;
+#ifdef OO_PROFILE_MANAGED
+static OO_TLS oo_region *oo_regions;
+static OO_TLS uint32_t oo_nregions, oo_cregions;
+#else
+/* Enough page records for the pool, set aside beside it. */
+#define OO_NPAGES (OO_HEAP_SIZE / OO_PAGE ? OO_HEAP_SIZE / OO_PAGE : 1)
+static _Alignas(16) unsigned char oo_pool[OO_NPAGES * OO_PAGE];
+static oo_page oo_pool_pages[OO_NPAGES];
+static oo_region oo_regions[1];
+static uint32_t oo_nregions;
+#endif
+#ifndef OO_ROOTS
+#define OO_ROOTS 1
+#endif
+static OO_TLS struct { const void *p; size_t n; } oo_roots[OO_ROOTS];
+static OO_TLS uint32_t oo_nroots;
+#define OO_TODO 1024
+static OO_TLS struct { const unsigned char *p; size_t n; } oo_todo[OO_TODO];
+static OO_TLS uint32_t oo_ntodo;
+static OO_TLS bool oo_overflowed;
+
+OO_FN void oo_forget_texts(void);
+OO_FN void oo_root(const void *p, size_t n) {
+    oo_roots[oo_nroots].p = p;
+    oo_roots[oo_nroots++].n = n;
+}
+OO_FN void oo_zero(unsigned char *p, size_t n) {
+    for (size_t i = 0; i < n; i += sizeof(uint64_t)) *(uint64_t *)(p + i) = 0;
+}
+
+/* If `v` points into a live block that is not yet marked, mark it and queue it. */
+OO_FN void oo_mark(uintptr_t v) {
+    for (uint32_t r = 0; r < oo_nregions; r++) {
+        oo_region *g = &oo_regions[r];
+        uintptr_t off = v - (uintptr_t)g->base;
+        if (off >= (uintptr_t)g->count * OO_PAGE) continue;
+        uint32_t i = (uint32_t)(off / OO_PAGE);
+        oo_page *p = &g->page[i];
+        if (p->kind == OO_LARGE - 1) { i -= p->pages; p = &g->page[i]; }
+        if (!p->kind) return;
+        unsigned char *start = g->base + (size_t)i * OO_PAGE;
+        uint32_t slot = 0;
+        size_t size = (size_t)p->pages * OO_PAGE;
+        if (p->kind != OO_LARGE) {
+            size = oo_sizes[p->kind - 1];
+            slot = (uint32_t)((v - (uintptr_t)start) / size);
+            if (slot >= OO_PAGE / size) return;
+            start += slot * size;
+        }
+        uint32_t bit = 1u << (slot % 32);
+        if (!(p->used[slot / 32] & bit) || (p->mark[slot / 32] & bit)) return;
+        p->mark[slot / 32] |= bit;
+        if (oo_ntodo < OO_TODO) {
+            oo_todo[oo_ntodo].p = start;
+            oo_todo[oo_ntodo++].n = size;
+        } else {
+            oo_overflowed = true;
+        }
+        return;
+    }
+}
+static __attribute__((noinline, unused, no_sanitize_address)) void oo_scan(const void *lo, const void *hi) {
+    const uintptr_t *p = (const uintptr_t *)(((uintptr_t)lo + sizeof(void *) - 1) & ~(uintptr_t)(sizeof(void *) - 1));
+    for (; (const char *)(p + 1) <= (const char *)hi; p++) oo_mark(*p);
+}
+static __attribute__((noinline, unused)) void oo_scan_stack(void) {
+    volatile char here = 0;
+    oo_scan((const void *)&here, oo_stack_base);
+}
+OO_FN void oo_drain(void) {
+    while (oo_ntodo) {
+        oo_ntodo--;
+        const unsigned char *p = oo_todo[oo_ntodo].p;
+        oo_scan(p, p + oo_todo[oo_ntodo].n);
+    }
+}
+/* When the queue filled up, look again through everything already marked. */
+OO_FN void oo_rescan(void) {
+    for (uint32_t r = 0; r < oo_nregions; r++) {
+        oo_region *g = &oo_regions[r];
+        for (uint32_t i = 0; i < g->count; i++) {
+            oo_page *p = &g->page[i];
+            if (!p->kind || p->kind == OO_LARGE - 1) continue;
+            size_t size = p->kind == OO_LARGE ? (size_t)p->pages * OO_PAGE : oo_sizes[p->kind - 1];
+            uint32_t n = p->kind == OO_LARGE ? 1 : (uint32_t)(OO_PAGE / size);
+            for (uint32_t s = 0; s < n; s++)
+                if (p->mark[s / 32] & (1u << (s % 32))) {
+                    unsigned char *b = g->base + (size_t)i * OO_PAGE + s * size;
+                    oo_scan(b, b + size);
+                    oo_drain();
+                }
+        }
+    }
+}
+OO_FN void oo_sweep(void) {
+    for (int c = 0; c < OO_CLASSES; c++) oo_free_list[c] = 0;
+    oo_live = 0;
+    for (uint32_t r = 0; r < oo_nregions; r++) {
+        oo_region *g = &oo_regions[r];
+        g->free = 0;
+        g->hint = 0;
+        for (uint32_t i = 0; i < g->count; i++) {
+            oo_page *p = &g->page[i];
+            bool any = false;
+            for (uint32_t w = 0; w < OO_WORDS; w++) {
+                p->used[w] &= p->mark[w];
+                p->mark[w] = 0;
+                any = any || p->used[w];
+            }
+            if (p->kind == OO_LARGE - 1) continue; /* handled with its head */
+            if (p->kind == OO_LARGE) {
+                uint32_t n = p->pages;
+                if (any) {
+                    oo_live += (size_t)n * OO_PAGE;
+                    i += n - 1;
+                    continue;
+                }
+                for (uint32_t k = 0; k < n; k++) g->page[i + k].kind = 0;
+                g->free += n;
+                i += n - 1;
+            } else if (!p->kind || !any) {
+                p->kind = 0;
+                g->free++;
+            } else {
+                size_t size = oo_sizes[p->kind - 1];
+                unsigned char *base = g->base + (size_t)i * OO_PAGE;
+                for (uint32_t s = (uint32_t)(OO_PAGE / size); s-- > 0;) {
+                    if (p->used[s / 32] & (1u << (s % 32))) {
+                        oo_live += size;
+                    } else {
+                        oo_slot *slot = (oo_slot *)(base + s * size);
+                        slot->next = oo_free_list[p->kind - 1];
+                        oo_free_list[p->kind - 1] = slot;
+                    }
+                }
+            }
+        }
+    }
+}
+static __attribute__((noinline, unused)) void oo_collect(void) {
+    __builtin_unwind_init(); /* spill registers so the scan sees them */
+    oo_ntodo = 0;
+    oo_overflowed = false;
+    oo_scan_stack();
+    oo_drain();
+    for (uint32_t i = 0; i < oo_nroots; i++) {
+        oo_scan(oo_roots[i].p, (const char *)oo_roots[i].p + oo_roots[i].n);
+        oo_drain();
+    }
+    while (oo_overflowed) {
+        oo_overflowed = false;
+        oo_rescan();
+    }
+    oo_sweep();
+    oo_since = 0;
+    oo_forget_texts(); /* freed memory may be reused */
+}
+
+#ifdef OO_PROFILE_MANAGED
+OO_FN bool oo_grow(size_t pages) {
+    /* Each region is at least half the total, so there are never many. */
+    size_t total = 0;
+    for (uint32_t r = 0; r < oo_nregions; r++) total += oo_regions[r].count;
+    if (pages < total / 2) pages = total / 2;
+    if (pages < OO_REGION / OO_PAGE) pages = OO_REGION / OO_PAGE;
+    if (oo_nregions == oo_cregions) {
+        uint32_t cap = oo_cregions * 2 + 8;
+        oo_region *r = realloc(oo_regions, cap * sizeof *r);
+        if (!r) return false;
+        oo_regions = r;
+        oo_cregions = cap;
+    }
+    unsigned char *base = malloc(pages * OO_PAGE + 16);
+    oo_page *page = calloc(pages, sizeof *page);
+    if (!base || !page) { free(base); free(page); return false; }
+    oo_region *g = &oo_regions[oo_nregions++];
+    g->base = base;
+    g->count = g->free = (uint32_t)pages;
+    g->hint = 0;
+    g->page = page;
+    return true;
+}
+OO_FN void oo_release(void) {
+    for (uint32_t r = 0; r < oo_nregions; r++) {
+        free(oo_regions[r].base);
+        free(oo_regions[r].page);
+    }
+    free(oo_regions);
+    oo_forget_texts();
 }
 #endif
+
+/* Finds `n` free pages in a row. */
+OO_FN unsigned char *oo_pages(uint32_t n, oo_page **out) {
+    for (uint32_t r = 0; r < oo_nregions; r++) {
+        oo_region *g = &oo_regions[r];
+        if (g->free < n) continue;
+        for (uint32_t i = g->hint, run = 0; i < g->count; i++) {
+            run = g->page[i].kind ? 0 : run + 1;
+            if (run == n) {
+                uint32_t first = i + 1 - n;
+                g->free -= n;
+                /* Single pages fill from the front; long runs may skip gaps. */
+                if (n == 1) g->hint = i + 1;
+                *out = &g->page[first];
+                return g->base + (size_t)first * OO_PAGE;
+            }
+        }
+    }
+    return 0;
+}
+/* One try without collecting or growing. */
+OO_FN void *oo_take(size_t n) {
+    if (n <= oo_sizes[OO_CLASSES - 1]) {
+        int c = 0;
+        while (oo_sizes[c] < n) c++;
+        size_t size = oo_sizes[c];
+        if (!oo_free_list[c]) {
+            oo_page *p;
+            unsigned char *base = oo_pages(1, &p);
+            if (!base) return 0;
+            p->kind = (uint8_t)(c + 1);
+            p->pages = 1;
+            for (uint32_t s = (uint32_t)(OO_PAGE / size); s-- > 0;) {
+                oo_slot *slot = (oo_slot *)(base + s * size);
+                slot->next = oo_free_list[c];
+                oo_free_list[c] = slot;
+            }
+        }
+        unsigned char *b = (unsigned char *)oo_free_list[c];
+        oo_free_list[c] = oo_free_list[c]->next;
+        for (uint32_t r = 0; r < oo_nregions; r++) {
+            uintptr_t off = (uintptr_t)b - (uintptr_t)oo_regions[r].base;
+            if (off >= (uintptr_t)oo_regions[r].count * OO_PAGE) continue;
+            oo_page *p = &oo_regions[r].page[off / OO_PAGE];
+            uint32_t s = (uint32_t)((off % OO_PAGE) / size);
+            p->used[s / 32] |= 1u << (s % 32);
+            break;
+        }
+        oo_zero(b, size);
+        oo_since += size;
+        return b;
+    }
+    size_t count = (n + OO_PAGE - 1) / OO_PAGE;
+    if (count > UINT32_MAX) return 0;
+    oo_page *head;
+    unsigned char *b = oo_pages((uint32_t)count, &head);
+    if (!b) return 0;
+    head->kind = OO_LARGE;
+    head->pages = (uint32_t)count;
+    head->used[0] = 1;
+    for (uint32_t i = 1; i < count; i++) {
+        head[i].kind = OO_LARGE - 1;
+        head[i].pages = i;
+    }
+    oo_zero(b, count * OO_PAGE);
+    oo_since += count * OO_PAGE;
+    return b;
+}
+OO_FN void *oo_alloc(size_t n) {
+    if (!n) n = 1;
+    if (n > SIZE_MAX / 2) oo_fail("out of memory", 0);
+    n = (n + 15) & ~(size_t)15;
+    void *p;
+#ifdef OO_PROFILE_MANAGED
+    if (oo_since >= OO_GC_MIN && oo_since >= oo_live) oo_collect();
+    if ((p = oo_take(n))) return p;
+    /* Grow while little has been allocated, so collections stay rare. */
+    if (oo_since >= OO_GC_MIN) {
+        oo_collect();
+        if ((p = oo_take(n))) return p;
+    }
+    if (oo_grow((n + OO_PAGE - 1) / OO_PAGE) && (p = oo_take(n))) return p;
+    oo_collect();
+    if ((p = oo_take(n))) return p;
+#else
+    if (!oo_nregions) {
+        oo_regions[0].base = oo_pool;
+        oo_regions[0].count = oo_regions[0].free = OO_NPAGES;
+        oo_regions[0].page = oo_pool_pages;
+        oo_nregions = 1;
+    }
+    if (OO_GC_MIN < (4u << 20) && oo_since >= OO_GC_MIN) oo_collect(); /* for testing */
+    if ((p = oo_take(n))) return p;
+    oo_collect();
+    if ((p = oo_take(n))) return p;
+#endif
+    oo_fail("out of memory", 0);
+}
 OO_FN void *oo_new_obj(size_t n, int id) {
     oo_obj *o = oo_alloc(n);
     o->id = id;
@@ -245,6 +466,17 @@ OO_FN void *oo_new_obj(size_t n, int id) {
         return r;                                                              \
     }
 
+/* Bits shifted past the end are dropped. A signed right shift keeps the sign. */
+#define OO_SHIFTS(S, T)                                                        \
+    OO_FN T oo_shl_##S(T a, int64_t n, int at) {                               \
+        if (n < 0 || n >= (int64_t)(sizeof(T) * 8)) oo_fail("shift count out of range", at); \
+        return (T)((uint64_t)a << n);                                          \
+    }                                                                          \
+    OO_FN T oo_shr_##S(T a, int64_t n, int at) {                               \
+        if (n < 0 || n >= (int64_t)(sizeof(T) * 8)) oo_fail("shift count out of range", at); \
+        return (T)(a >> n);                                                    \
+    }
+
 #define OO_SIGNED(S, T, MIN, MAX)                                              \
     OO_COMMON(S, T)                                                            \
     OO_FN T oo_div_##S(T a, T b, int at) {                                     \
@@ -261,6 +493,7 @@ OO_FN void *oo_new_obj(size_t n, int id) {
         if (b < 0) oo_fail("negative integer exponent", at);                   \
         return oo_ipow_##S(a, (uint64_t)b, at);                                \
     }                                                                          \
+    OO_SHIFTS(S, T)                                                            \
     OO_FN T oo_i_to_##S(int64_t v, int at) {                                   \
         if (v < MIN || v > MAX) oo_fail("conversion out of range", at);        \
         return (T)v;                                                           \
@@ -281,6 +514,7 @@ OO_FN void *oo_new_obj(size_t n, int id) {
         return (T)(a % b);                                                     \
     }                                                                          \
     OO_FN T oo_pow_##S(T a, T b, int at) { return oo_ipow_##S(a, b, at); }     \
+    OO_SHIFTS(S, T)                                                            \
     OO_FN T oo_i_to_##S(int64_t v, int at) {                                   \
         if (v < 0 || (uint64_t)v > MAX) oo_fail("conversion out of range", at); \
         return (T)v;                                                           \
@@ -303,6 +537,7 @@ OO_UNSIGNED(u64, uint64_t, UINT64_MAX)
     OO_FN T oo_f_to_##S(double v, int at) {                                    \
         double t = __builtin_trunc(v);                                         \
         if (!(t >= (LOW) && t < (HIGH))) oo_fail("conversion out of range", at); \
+        if (t != v) oo_fail("conversion would drop the fraction; use round(), floor(), ceil() or trunc() first", at); \
         return (T)t;                                                           \
     }
 OO_F_TO(i8, int8_t, -128.0, 128.0)
@@ -359,7 +594,29 @@ OO_FN int64_t oo_i_to_dec(int64_t v, int at) { return oo_mul_i64(v, 1000000, at)
 OO_FN int64_t oo_u_to_dec(uint64_t v, int at) { return oo_mul_i64(oo_u_to_i64(v, at), 1000000, at); }
 OO_FN int64_t oo_f_to_dec(double v, int at) {
     double t = v * 1000000.0;
-    return oo_f_to_i64(t + (t < 0 ? -0.5 : 0.5), at);
+    return oo_f_to_i64(__builtin_trunc(t + (t < 0 ? -0.5 : 0.5)), at);
+}
+
+/* Whole-number steps for decimals. */
+OO_FN int64_t oo_dec_whole(int64_t v, int at) {
+    if (v % 1000000) oo_fail("conversion would drop the fraction; use round(), floor(), ceil() or trunc() first", at);
+    return v / 1000000;
+}
+OO_FN int64_t oo_dec_trunc(int64_t v, int at) { (void)at; return v - v % 1000000; }
+OO_FN int64_t oo_dec_floor(int64_t v, int at) {
+    int64_t t = v - v % 1000000;
+    return v % 1000000 < 0 ? oo_sub_i64(t, 1000000, at) : t;
+}
+OO_FN int64_t oo_dec_ceil(int64_t v, int at) {
+    int64_t t = v - v % 1000000;
+    return v % 1000000 > 0 ? oo_add_i64(t, 1000000, at) : t;
+}
+/* Half away from zero. */
+OO_FN int64_t oo_dec_round(int64_t v, int at) {
+    int64_t f = v % 1000000, t = v - f;
+    if (f >= 500000) return oo_add_i64(t, 1000000, at);
+    if (f <= -500000) return oo_sub_i64(t, 1000000, at);
+    return t;
 }
 
 /* ---- strings ---- */
@@ -520,6 +777,7 @@ typedef struct {
     oo_array *keys, *vals;
     int32_t *slots;
     int64_t nslots;
+    int64_t dead;       /* removed entries waiting to be tidied away */
     bool str;
     uint32_t vsize;
 } oo_dict;
@@ -547,6 +805,7 @@ OO_FN int64_t oo_dict_find(const oo_dict *d, uint64_t k) {
     for (uint64_t h = oo_hash(d, k) & mask;; h = (h + 1) & mask) {
         int32_t s = d->slots[h];
         if (!s) return -1;
+        if (!((void **)d->vals->data)[s - 1]) continue; /* removed */
         uint64_t other = ((uint64_t *)d->keys->data)[s - 1];
         if (d->str ? !oo_strcmp((const char *)(uintptr_t)other, (const char *)(uintptr_t)k) : other == k) return s - 1;
     }
@@ -557,7 +816,20 @@ OO_FN void oo_dict_place(oo_dict *d, int64_t index) {
     while (d->slots[h]) h = (h + 1) & mask;
     d->slots[h] = (int32_t)index + 1;
 }
-OO_FN void oo_dict_index(oo_dict *d, int64_t n) {
+/* Drops removed entries, keeping the order, and rebuilds the index. */
+OO_FN void oo_dict_tidy(oo_dict *d) {
+    int64_t live = d->keys->len - d->dead, n = 8;
+    if (d->dead) {
+        uint64_t *k = (uint64_t *)d->keys->data;
+        void **v = (void **)d->vals->data;
+        int64_t w = 0;
+        for (int64_t i = 0; i < d->keys->len; i++)
+            if (v[i]) { k[w] = k[i]; v[w] = v[i]; w++; }
+        for (int64_t i = w; i < d->keys->len; i++) v[i] = 0;
+        d->keys->len = d->vals->len = w;
+        d->dead = 0;
+    }
+    while (n < live * 4) n *= 2;
     d->slots = oo_alloc((size_t)n * sizeof *d->slots);
     d->nslots = n;
     for (int64_t i = 0; i < d->keys->len; i++) oo_dict_place(d, i);
@@ -570,7 +842,7 @@ OO_FN void *oo_dict_slot(oo_dict *d, uint64_t k, bool insert, int at) {
     void *box = oo_alloc(d->vsize);
     *(uint64_t *)oo_array_push(d->keys, at) = k;
     *(void **)oo_array_push(d->vals, at) = box;
-    if (d->keys->len * 2 > d->nslots) oo_dict_index(d, d->nslots ? d->nslots * 2 : 8);
+    if (d->keys->len * 2 > d->nslots) oo_dict_tidy(d);
     else oo_dict_place(d, d->keys->len - 1);
     return box;
 }
@@ -578,18 +850,18 @@ OO_FN bool oo_dict_has(const oo_dict *d, uint64_t k, int at) {
     oo_nn(d, at);
     return oo_dict_find(d, k) >= 0;
 }
+/* The index still points at a removed entry, so probing carries on past it. */
 OO_FN bool oo_dict_remove(oo_dict *d, uint64_t k, int at) {
     oo_nn(d, at);
     int64_t i = oo_dict_find(d, k);
     if (i < 0) return false;
-    oo_array_remove(d->keys, i, at);
-    oo_array_remove(d->vals, i, at);
-    oo_dict_index(d, d->nslots);
+    ((void **)d->vals->data)[i] = 0;
+    if (++d->dead * 2 > d->keys->len) oo_dict_tidy(d);
     return true;
 }
 OO_FN int32_t oo_dict_len(const oo_dict *d, int at) {
     oo_nn(d, at);
-    return (int32_t)d->keys->len;
+    return (int32_t)(d->keys->len - d->dead);
 }
 
 /* ---- printing ---- */
@@ -700,6 +972,69 @@ OO_FN const char *oo_str_f64(double v) { char b[64]; oo_format_real(b, sizeof b,
 #endif
 
 /* Positions count code points, like `.length`. */
+/* ---- formatting ---- */
+OO_FN const char *oo_concat_all(const char *const *parts, int n) {
+    size_t total = 0;
+    for (int i = 0; i < n; i++) total += oo_bytes(parts[i]);
+    char *r = oo_alloc(total + 1), *w = r;
+    for (int i = 0; i < n; i++)
+        for (const char *s = parts[i]; *s;) *w++ = *s++;
+    *w = 0;
+    return r;
+}
+OO_FN const char *oo_str_radix(uint64_t v, unsigned radix, bool upper) {
+    const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    char b[65];
+    int i = 64;
+    do { b[--i] = digits[v % radix]; v /= radix; } while (v);
+    return oo_copy(b + i, (size_t)(64 - i));
+}
+/* Pads to `width` characters. Zeros go after a minus sign. */
+OO_FN const char *oo_pad(const char *s, int width, bool left, bool zero) {
+    size_t n = oo_bytes(s);
+    int chars = 0;
+    for (size_t i = 0; i < n; i++) chars += ((unsigned char)s[i] & 0xC0) != 0x80;
+    if (chars >= width) return s;
+    size_t fill = (size_t)(width - chars), sign = zero && *s == '-';
+    char *r = oo_alloc(n + fill + 1), *w = r;
+    if (sign) *w++ = '-';
+    if (!left)
+        for (size_t i = 0; i < fill; i++) *w++ = zero ? '0' : ' ';
+    for (size_t i = sign; i < n; i++) *w++ = s[i];
+    if (left)
+        for (size_t i = 0; i < fill; i++) *w++ = ' ';
+    *w = 0;
+    return r;
+}
+#ifndef OO_PROFILE_BARE
+OO_FN const char *oo_str_places(double v, int places) {
+    char b[360];
+    snprintf(b, sizeof b, "%.*f", places, v);
+    return oo_copy(b, oo_bytes(b));
+}
+#endif
+/* Exact, rounding half away from zero. */
+OO_FN const char *oo_str_dec_places(int64_t v, int places, int at) {
+    int64_t unit = 1;
+    for (int i = places; i < 6; i++) unit *= 10;
+    int64_t rest = v % unit, r = v - rest;
+    if (rest * 2 >= unit && unit > 1) r = oo_add_i64(r, unit, at);
+    if (rest * 2 <= -unit && unit > 1) r = oo_sub_i64(r, unit, at);
+    uint64_t m = r < 0 ? 0 - (uint64_t)r : (uint64_t)r;
+    const char *out = oo_concat(r < 0 ? "-" : "", oo_str_u64(m / 1000000));
+    if (!places) return out;
+    char b[20];
+    uint32_t f = (uint32_t)(m % 1000000), place = 100000;
+    int n = 0;
+    b[n++] = '.';
+    for (int i = 0; i < places; i++) {
+        b[n++] = (char)('0' + (place ? f / place : 0));
+        if (place) f %= place;
+        place /= 10;
+    }
+    return oo_concat(out, oo_copy(b, (size_t)n));
+}
+
 OO_FN const char *oo_skip(const char *s, int64_t n) {
     while (n > 0 && *s) {
         s++;
@@ -1017,10 +1352,7 @@ OO_FN void *oo_thread_start(void *p) {
     oo_stack_base = __builtin_frame_address(0);
     oo_thread_body(p);
 #ifdef OO_PROFILE_MANAGED
-    for (size_t i = 0; i < oo_count; i++) free(oo_blocks[i].p);
-    free(oo_blocks);
-    free(oo_roots);
-    oo_forget_texts();
+    oo_release();
 #endif
     return 0;
 }
@@ -1203,3 +1535,18 @@ OO_FN const char *oo_net_receive(int32_t fd, const char **out) {
 }
 OO_FN void oo_net_close(int32_t fd) { oo_shut(fd); }
 #endif
+
+/* Called first whenever C calls back into Oophaga. */
+OO_FN char *oo_enter_callback(void) {
+    char *saved = oo_stack_base;
+#ifndef OO_PROFILE_BARE
+    char here;
+    uintptr_t base = (uintptr_t)saved, now = (uintptr_t)&here;
+    uintptr_t gap = now > base ? now - base : base - now;
+    /* Each thread has its own heap, which a thread started by C does not have. */
+    if (!saved || gap > 64u * 1024 * 1024) oo_fail("C called back from a thread Oophaga did not start", 0);
+    /* `atexit` and friends can run above where the program began. */
+    if (now > base) oo_stack_base = (char *)__builtin_frame_address(0);
+#endif
+    return saved;
+}

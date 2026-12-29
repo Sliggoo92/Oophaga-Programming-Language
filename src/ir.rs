@@ -163,6 +163,8 @@ pub enum Stmt {
     Continue,
     Return(Option<Expr>),
     Defer(Box<Stmt>),
+    /// The source position of the statement that follows, for debuggers.
+    Line(u32),
 }
 
 pub struct Func {
@@ -202,6 +204,8 @@ pub struct Tagged {
 
 pub struct Program {
     pub types: Types,
+    /// Functions handed to C: (function value's code, parameters, result).
+    pub callbacks: Vec<(String, Vec<Ty>, Ty)>,
     pub tagged: Vec<Tagged>,
     /// For each type tested with `is` or `as`: the class ids that pass.
     pub type_tests: Vec<(usize, Vec<usize>)>,

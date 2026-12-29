@@ -1,0 +1,29 @@
+// `case a..b` matches both ends and everything between.
+func grade(score: int) -> string {
+    match score {
+        case 90..100 then { return "A"; }
+        case 80..89 then { return "B"; }
+        case 0, 1..79 then { return "keep trying"; }
+        case -100..-1 then { return "negative"; }
+        else then { return "out of range"; }
+    }
+}
+
+func kind(c: char) -> string {
+    match c {
+        case 'a'..'z', 'A'..'Z' then { return "letter"; }
+        case '0'..'9' then { return "digit"; }
+        else then { return "other"; }
+    }
+}
+
+func main() -> void {
+    foreach n: int in [100, 90, 89, 0, -5, 101] { print(grade(n)); }
+    foreach c: char in "q7?" { print(kind(c)); }
+    var half: double = 2.5;
+    print(half.trunc().toInt());
+    print(half.round().toInt());
+    print((-half).floor().toInt());
+    var money: decimal = -2.5;
+    print($"{money.round()} {money.floor()} {money.ceil()} {money.trunc()}");
+}

@@ -24,10 +24,28 @@ struct Gen<'a> {
     defers: Vec<Vec<Stmt>>,
     /// For each open loop: its `continue` label and block depth.
     loops: Vec<(String, usize)>,
+    /// Source file paths, when building for a debugger.
+    debug: Option<&'a [String]>,
+    /// The source line that generated code belongs to.
+    at: Option<u32>,
+    mapped: bool,
 }
 
 impl<'a> Gen<'a> {
     fn line(&mut self, s: &str) {
+        if let Some(paths) = self.debug {
+            if let Some(at) = self.at {
+                let path = &paths[(at / 1_000_000) as usize];
+                let path = path.replace('\\', "/").replace('"', "\\\"");
+                let directive = format!("#line {} \"{path}\"\n", at % 1_000_000);
+                self.out.push_str(&directive);
+                self.mapped = true;
+            } else if self.mapped {
+                // Code the compiler adds does not belong to any source line.
+                self.out.push_str("#line 1 \"<oophaga>\"\n");
+                self.mapped = false;
+            }
+        }
         for _ in 0..self.indent {
             self.out.push_str("    ");
         }
@@ -436,6 +454,7 @@ impl<'a> Gen<'a> {
                 }
             }
             Stmt::Defer(_) => {}
+            Stmt::Line(at) => self.at = Some(*at),
         }
     }
 
@@ -443,6 +462,7 @@ impl<'a> Gen<'a> {
     fn extern_type(&self, t: Ty) -> String {
         match self.p.types.kind(t) {
             TK::Array(e, _) => format!("{} *", self.ctype(*e)),
+            TK::Fn(..) => format!("oo_cb{t}"),
             _ => self.ctype(t),
         }
     }
@@ -511,9 +531,87 @@ impl<'a> Gen<'a> {
     }
 }
 
+fn local_names<'a>(body: &'a [Stmt], out: &mut Vec<&'a str>) {
+    for s in body {
+        match s {
+            Stmt::Let(name, ..) => out.push(name),
+            Stmt::Block(b) => local_names(b, out),
+            Stmt::If(_, a, b) => {
+                local_names(a, out);
+                local_names(b, out);
+            }
+            Stmt::Loop { head, body, tail, .. } => {
+                local_names(head, out);
+                local_names(body, out);
+                local_names(tail, out);
+            }
+            Stmt::Defer(s) => local_names(std::slice::from_ref(&**s), out),
+            _ => {}
+        }
+    }
+}
+
+/// Gives locals their own names back (`v7_total` to `total`) so a debugger
+/// shows what was written. Names that could clash in C keep their number.
+fn readable_names(code: &str, f: &Func) -> String {
+    const TAKEN: &[&str] = &[
+        "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern",
+        "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return", "short", "signed",
+        "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void", "volatile", "while", "bool",
+        "true", "false", "stdin", "stdout", "stderr", "errno", "offsetof", "alloca", "complex", "self", "asm",
+        "typeof", "unix", "linux", "near", "far",
+    ];
+    let plain = |v: &str| v.strip_prefix('v').and_then(|r| r.split_once('_')).filter(|(n, _)| n.bytes().all(|b| b.is_ascii_digit())).map(|x| x.1.to_string());
+    let mut names: Vec<&str> = f.params.iter().map(|p| p.0.trim_start_matches('*')).collect();
+    local_names(&f.body, &mut names);
+    names.sort_unstable();
+    names.dedup();
+    let mut count = std::collections::HashMap::new();
+    for n in names.iter().filter_map(|n| plain(n)) {
+        *count.entry(n).or_insert(0) += 1;
+    }
+    let generated = |n: &str| {
+        let head = n.trim_end_matches(|c: char| c.is_ascii_digit());
+        head.len() < n.len() && ["t", "next", "def", "new", "arr", "S", "T", "E", "c", "a", "virt", "lambda", "ctor", "dtor", "fn", "ext", "g", "v", "keys", "values", "end", "list", "index", "subject"].contains(&head)
+            || n.starts_with("oo") || n.starts_with("__")
+    };
+    let rename: std::collections::HashMap<&str, String> = names
+        .iter()
+        .filter_map(|v| {
+            let n = plain(v)?;
+            (count[&n] == 1 && !TAKEN.contains(&n.as_str()) && !generated(&n)).then_some((*v, n))
+        })
+        .collect();
+
+    let mut out = String::with_capacity(code.len());
+    let mut chars = code.char_indices().peekable();
+    let mut quoted = false;
+    while let Some((i, c)) = chars.next() {
+        if quoted {
+            out.push(c);
+            if c == '\\' {
+                out.extend(chars.next().map(|x| x.1));
+            } else if c == '"' {
+                quoted = false;
+            }
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            let mut end = i + 1;
+            while chars.peek().map_or(false, |&(_, c)| c.is_ascii_alphanumeric() || c == '_') {
+                end = chars.next().expect("peeked").0 + 1;
+            }
+            let word = &code[i..end];
+            out.push_str(rename.get(word).map_or(word, String::as_str));
+        } else {
+            quoted = c == '"';
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Generates one C file from a checked program.
-pub fn emit(p: &Program, profile: Profile) -> String {
-    let mut g = Gen { p, out: String::new(), indent: 0, temps: 0, labels: 0, defers: Vec::new(), loops: Vec::new() };
+pub fn emit<'a>(p: &'a Program, profile: Profile, debug: Option<&'a [String]>) -> String {
+    let mut g = Gen { p, out: String::new(), indent: 0, temps: 0, labels: 0, defers: Vec::new(), loops: Vec::new(), debug, at: None, mapped: false };
     g.line(match profile {
         Profile::Managed => "#define OO_PROFILE_MANAGED",
         Profile::Embedded => "#define OO_PROFILE_EMBEDDED",
@@ -534,6 +632,7 @@ pub fn emit(p: &Program, profile: Profile) -> String {
     if text.contains("oo_net_") {
         g.line("#define OO_USE_NET");
     }
+    g.line(&format!("#define OO_ROOTS {}", p.globals.len().max(1)));
     g.out.push_str(RUNTIME);
 
     for s in &p.structs {
@@ -594,13 +693,34 @@ pub fn emit(p: &Program, profile: Profile) -> String {
         g.line("};");
     }
 
+    // Function pointer types that C functions take.
+    let mut declared = HashSet::new();
+    for &t in p.externs.iter().flat_map(|x| &x.params) {
+        if let TK::Fn(params, ret) = p.types.kind(t) {
+            if declared.insert(t) {
+                let list: Vec<String> = params.iter().map(|&a| g.ctype(a)).collect();
+                let list = if list.is_empty() { "void".into() } else { list.join(", ") };
+                let ret = g.ctype(*ret);
+                g.line(&format!("typedef {ret} (*oo_cb{t})({list});"));
+            }
+        }
+    }
+
     // C functions, declared under private names so they cannot clash with headers.
     for x in &p.externs {
         let raw: Vec<String> = x.params.iter().map(|&t| g.extern_type(t)).collect();
         let raw = if raw.is_empty() { "void".into() } else { raw.join(", ") };
         let ret = g.extern_type(x.ret);
         g.line(&format!("extern {ret} raw_{}({raw}) __asm__(OO_SYMBOL(\"{}\"));", x.name, x.symbol));
-        let params: Vec<String> = x.params.iter().enumerate().map(|(i, &t)| format!("{} a{i}", g.ctype(t))).collect();
+        let params: Vec<String> = x
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| match p.types.kind(t) {
+                TK::Fn(..) => format!("oo_cb{t} a{i}"),
+                _ => format!("{} a{i}", g.ctype(t)),
+            })
+            .collect();
         let pass: Vec<String> = x
             .params
             .iter()
@@ -626,6 +746,28 @@ pub fn emit(p: &Program, profile: Profile) -> String {
     for f in &p.funcs {
         let sig = g.signature(f);
         g.line(&format!("{sig};"));
+    }
+    // Plain C functions that call into Oophaga, for C to hold on to.
+    for (code, params, ret) in &p.callbacks {
+        let list: Vec<String> = params.iter().enumerate().map(|(i, &t)| format!("{} a{i}", g.ctype(t))).collect();
+        let list = if list.is_empty() { "void".into() } else { list.join(", ") };
+        let pass: String = params
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| if t == STR { format!(", oo_from_c(a{i})") } else { format!(", a{i}") })
+            .collect();
+        let result = g.ctype(*ret);
+        g.open(&format!("static {result} cb_{code}({list}) "));
+        g.line("char *saved = oo_enter_callback();");
+        if *ret == VOID {
+            g.line(&format!("{code}(0{pass});"));
+            g.line("oo_stack_base = saved;");
+        } else {
+            g.line(&format!("{result} r = {code}(0{pass});"));
+            g.line("oo_stack_base = saved;");
+            g.line("return r;");
+        }
+        g.close();
     }
     for d in &p.dispatch {
         let ps: String = d.params.iter().map(|&t| format!(", {}", g.ctype(t))).collect();
@@ -663,7 +805,7 @@ pub fn emit(p: &Program, profile: Profile) -> String {
                     let c = g.ctype(el);
                     g.open(&format!("OO_FN oo_array *{which}{t}(const oo_dict *d, int at) "));
                     g.line("oo_nn(d, at);");
-                    g.line(&format!("oo_array *a = oo_array_new(sizeof({c}), d->keys->len, false);"));
+                    g.line(&format!("oo_array *a = oo_array_new(sizeof({c}), d->keys->len - d->dead, false);"));
                     let get = if which == "values" {
                         format!("*({c} *)((void **)d->vals->data)[i]")
                     } else if el == STR {
@@ -671,7 +813,7 @@ pub fn emit(p: &Program, profile: Profile) -> String {
                     } else {
                         format!("({c})((uint64_t *)d->keys->data)[i]")
                     };
-                    g.line(&format!("for (int64_t i = 0; i < a->len; i++) (({c} *)a->data)[i] = {get};"));
+                    g.line(&format!("for (int64_t i = 0, w = 0; i < d->keys->len; i++) if (((void **)d->vals->data)[i]) (({c} *)a->data)[w++] = {get};"));
                     g.line("return a;");
                     g.close();
                 }
@@ -719,6 +861,11 @@ pub fn emit(p: &Program, profile: Profile) -> String {
     // `oo_dispose` is used by bodies, so declare it ahead of them.
     for f in &p.funcs {
         g.line("");
+        let start = g.out.len();
+        g.at = f.body.iter().find_map(|s| match s {
+            Stmt::Line(at) => Some(*at),
+            _ => None,
+        });
         let sig = g.signature(f);
         g.open(&format!("{sig} "));
         // Constructors and functions written by the user can recurse.
@@ -729,15 +876,18 @@ pub fn emit(p: &Program, profile: Profile) -> String {
             g.line("__builtin_unreachable();");
         }
         g.close();
+        g.at = None;
+        if g.debug.is_some() {
+            let renamed = readable_names(&g.out[start..], f);
+            g.out.replace_range(start.., &renamed);
+        }
     }
 
     // Every thread gets its own copy of the globals, set up the same way.
     g.line("");
     g.open("static void oo_setup(void) ");
-    if profile == Profile::Managed {
-        for (name, _) in &p.globals {
-            g.line(&format!("oo_root(&{name}, sizeof {name});"));
-        }
+    for (name, _) in &p.globals {
+        g.line(&format!("oo_root(&{name}, sizeof {name});"));
     }
     for (name, t) in &p.globals {
         let d = g.default(*t);

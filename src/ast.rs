@@ -24,9 +24,17 @@ pub enum BinOp {
     Div,
     Rem,
     Pow,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 impl BinOp {
+    pub fn is_bits(self) -> bool {
+        matches!(self, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr)
+    }
     pub fn symbol(self) -> &'static str {
         match self {
             BinOp::Add => "+",
@@ -35,6 +43,11 @@ impl BinOp {
             BinOp::Div => "/",
             BinOp::Rem => "%",
             BinOp::Pow => "^",
+            BinOp::BitAnd => "&",
+            BinOp::BitOr => "|",
+            BinOp::BitXor => "xor",
+            BinOp::Shl => "<<",
+            BinOp::Shr => ">>",
         }
     }
     pub fn name(self) -> &'static str {
@@ -45,6 +58,11 @@ impl BinOp {
             BinOp::Div => "div",
             BinOp::Rem => "rem",
             BinOp::Pow => "pow",
+            BinOp::BitAnd => "and",
+            BinOp::BitOr => "or",
+            BinOp::BitXor => "xor",
+            BinOp::Shl => "shl",
+            BinOp::Shr => "shr",
         }
     }
 }
@@ -76,6 +94,12 @@ pub enum ExprKind {
     Is(Box<Expr>, TypeExpr),
     /// `x as T`, giving `T?`
     As(Box<Expr>, TypeExpr),
+    /// `~x`
+    BitNot(Box<Expr>),
+    /// `lo..hi` in a `case`.
+    Range(Box<Expr>, Box<Expr>),
+    /// `$"..."`: text, or a value with its format.
+    Interp(Vec<(Option<Expr>, String)>),
     /// `name<T>(...)`
     GenericCall(String, Vec<TypeExpr>, Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),

@@ -45,7 +45,8 @@ fn c_string(s: &str) -> String {
 fn is_flexible(e: &ast::Expr) -> bool {
     match &e.kind {
         A::Int(_) | A::Float(_) => true,
-        A::Neg(a) => is_flexible(a),
+        A::Neg(a) | A::BitNot(a) => is_flexible(a),
+        A::Binary(BinOp::Shl | BinOp::Shr, a, _) => is_flexible(a),
         A::Binary(_, a, b) | A::Cond(_, a, b) => is_flexible(a) && is_flexible(b),
         _ => false,
     }
@@ -473,6 +474,9 @@ impl<'a> Checker<'a> {
         if t == STR && o == BinOp::Add {
             return Ok(op(STR, "oo_concat({0}, {1})", vec![a, b]));
         }
+        if o.is_bits() && !self.t.is_int(t) {
+            return err(pos, format!("'{}' needs integers, found '{}'", o.symbol(), self.show(t)));
+        }
         if !self.t.is_numeric(t) || (t == DECIMAL && o == BinOp::Pow) {
             return err(pos, format!("'{}' does not work on '{}'", o.symbol(), self.show(t)));
         }
@@ -480,7 +484,83 @@ impl<'a> Checker<'a> {
         Ok(op(t, template, vec![a, b]))
     }
 
+    /// The text for one `{value:spec}`. A spec is `[-][0][width][.places]`, `x` or `b`.
+    fn formatted(&mut self, x: Expr, spec: &str, pos: Pos) -> Res<Expr> {
+        let ty = x.ty;
+        let at = pos.at();
+        let bad = || err(pos, format!("'{spec}' is not a format for '{}'", self.show(ty)));
+        let mut rest = spec;
+        let mut radix = 10;
+        if let Some(r) = rest.strip_suffix('x').or_else(|| rest.strip_suffix('X')) {
+            (rest, radix) = (r, 16);
+        } else if let Some(r) = rest.strip_suffix('b') {
+            (rest, radix) = (r, 2);
+        }
+        let (width, places) = match rest.split_once('.') {
+            Some((w, p)) => (w, Some(p)),
+            None => (rest, None),
+        };
+        let left = width.starts_with('-');
+        let width = width.strip_prefix('-').unwrap_or(width);
+        let zero = width.len() > 1 && width.starts_with('0') || width == "0";
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if !width.is_empty() && !digits(width) || places.map_or(false, |p| !digits(p)) {
+            return bad();
+        }
+        let width: u32 = width.parse().unwrap_or(0);
+        let places: Option<u32> = places.and_then(|p| p.parse().ok());
+        if width > 1000 || places.map_or(false, |p| p > 17) || zero && (left || !self.t.is_numeric(ty)) {
+            return bad();
+        }
+        let is_uint = matches!(self.t.kind(ty), TK::Int { signed: false, .. });
+        let text = if radix != 10 {
+            if !self.t.is_int(ty) || places.is_some() {
+                return bad();
+            }
+            // Negative numbers show their bits at their own size.
+            let bits = match self.t.kind(ty) {
+                TK::Int { bits, .. } => *bits,
+                _ => 64,
+            };
+            let mask = if bits == 64 { "UINT64_MAX".to_string() } else { format!("((UINT64_C(1) << {bits}) - 1)") };
+            let upper = spec.ends_with('X');
+            op(STR, format!("oo_str_radix((uint64_t){{0}} & {mask}, {radix}, {upper})"), vec![x])
+        } else if let Some(p) = places {
+            match ty {
+                FLOAT | DOUBLE => op(STR, format!("oo_str_places({{0}}, {p})"), vec![x]),
+                DECIMAL => op(STR, format!("oo_str_dec_places({{0}}, {p}, {at})"), vec![x]),
+                _ => return bad(),
+            }
+        } else {
+            let code = match self.t.kind(ty) {
+                TK::Nom(n) if !self.noms[*n].payloads.is_empty() => format!("oo_enum{n}(((oo_obj *)oo_nn({{0}}, {at}))->id)"),
+                TK::Nom(n) if self.noms[*n].kind == Kind::Enum => format!("oo_enum{n}({{0}})"),
+                TK::Int { .. } if is_uint => "oo_str_u64({0})".into(),
+                TK::Int { .. } => "oo_str_i64({0})".into(),
+                TK::Str => "{0}".into(),
+                TK::Bool | TK::Char | TK::Float | TK::Double | TK::Decimal => format!("oo_str_{}({{0}})", self.tag(ty)),
+                _ => return err(pos, format!("cannot turn '{}' into text", self.show(ty))),
+            };
+            op(STR, code, vec![x])
+        };
+        if width == 0 {
+            return Ok(text);
+        }
+        Ok(op(STR, format!("oo_pad({{0}}, {width}, {left}, {zero})"), vec![text]))
+    }
+
     fn arithmetic_template(&self, o: BinOp, t: Ty, pos: Pos) -> String {
+        if matches!(o, BinOp::Shl | BinOp::Shr) {
+            return format!("oo_{}_{}({{0}}, (int64_t){{1}}, {})", o.name(), self.tag(t), pos.at());
+        }
+        if o.is_bits() {
+            let c = match o {
+                BinOp::BitAnd => "&",
+                BinOp::BitOr => "|",
+                _ => "^",
+            };
+            return format!("((@T{t};)({{0}} {c} {{1}}))");
+        }
         if self.t.is_int(t) || t == DECIMAL {
             return format!("oo_{}_{}({{0}}, {{1}}, {})", o.name(), self.tag(t), pos.at());
         }
@@ -656,6 +736,42 @@ impl<'a> Checker<'a> {
                 let kind = if matches!(e.kind, A::And(..)) { E::And(x, y) } else { E::Or(x, y) };
                 Ok(Expr { ty: BOOL, kind })
             }
+            A::Binary(o @ (BinOp::Shl | BinOp::Shr), a, b) => {
+                // The count may be any integer type; the result has the left side's type.
+                let x = self.check(a, inner, ctx)?;
+                let n = self.check(b, None, ctx)?;
+                if !self.t.is_int(x.ty) || !self.t.is_int(n.ty) {
+                    return err(pos, format!("'{}' needs integers", o.symbol()));
+                }
+                let template = format!("oo_{}_{}({{0}}, (int64_t){{1}}, {})", o.name(), self.tag(x.ty), pos.at());
+                Ok(op(x.ty, template, vec![x, n]))
+            }
+            A::BitNot(a) => {
+                let x = self.check(a, inner, ctx)?;
+                if !self.t.is_int(x.ty) {
+                    return err(pos, format!("'~' needs an integer, found '{}'", self.show(x.ty)));
+                }
+                Ok(op(x.ty, format!("((@T{};)~{{0}})", x.ty), vec![x]))
+            }
+            A::Range(..) => err(pos, "a range can only be used in a 'case'"),
+            A::Interp(parts) => {
+                let mut pieces = Vec::new();
+                for (value, spec) in parts {
+                    match value {
+                        None => pieces.push(lit(STR, c_string(spec))),
+                        Some(v) => {
+                            let x = self.check(v, None, ctx)?;
+                            pieces.push(self.formatted(x, spec, v.pos)?);
+                        }
+                    }
+                }
+                if pieces.len() < 2 {
+                    return Ok(pieces.pop().unwrap_or_else(|| lit(STR, "\"\"")));
+                }
+                let slots: Vec<String> = (0..pieces.len()).map(|i| format!("{{{i}}}")).collect();
+                let code = format!("({{ const char *oo_p[] = {{ {} }}; oo_concat_all(oo_p, {}); }})", slots.join(", "), pieces.len());
+                Ok(op(STR, code, pieces))
+            }
             A::Binary(o, a, b) => {
                 let (x, y) = self.pair(a, b, inner, ctx)?;
                 self.arithmetic(*o, x, y, pos)
@@ -769,6 +885,10 @@ impl<'a> Checker<'a> {
         if o.is_some() && !self.t.is_numeric(ty) && !joining {
             return err(pos, format!("this operator needs a number, found '{}'", self.show(ty)));
         }
+        if o.map_or(false, |o| o.is_bits()) && !self.t.is_int(ty) {
+            return err(pos, "bit operators need integers");
+        }
+        let shifting = matches!(o, Some(BinOp::Shl | BinOp::Shr));
         let template = o.map(|o| {
             if joining {
                 "oo_concat({0}, {1})".to_string()
@@ -776,7 +896,11 @@ impl<'a> Checker<'a> {
                 self.arithmetic_template(o, ty, pos)
             }
         });
-        let value = Box::new(self.require(value, ty, ctx)?);
+        let value = Box::new(if shifting {
+            self.integer(value, ctx)?
+        } else {
+            self.require(value, ty, ctx)?
+        });
         match a {
             Access::Place(mut place, _, why) => {
                 // A constant field may be set by its own constructor.
@@ -871,6 +995,23 @@ impl<'a> Checker<'a> {
             _ => self.t.is_int(target).then(|| u32::from(target != INT)),
         };
         if matches!(a.kind, A::Null) { fits } else { fits.map(|c| c + extra) }
+    }
+
+    /// C gets a plain function pointer, so it cannot carry captured values.
+    fn callbacks_for_c(&mut self, params: &[Ty], args: &mut [Expr], pos: Pos) -> Res<()> {
+        for (arg, &ty) in args.iter_mut().zip(params) {
+            let TK::Fn(inner, out) = self.t.kind(ty).clone() else { continue };
+            let code = match &arg.kind {
+                E::Lit(s) if s == "0" => continue,
+                E::Closure(code, captured) if captured.is_empty() => code.clone(),
+                _ => return err(pos, "C needs a named function, or a lambda that uses no outer variables"),
+            };
+            if !self.callbacks.iter().any(|c| c.0 == code) {
+                self.callbacks.push((code.clone(), inner, out));
+            }
+            *arg = lit(ty, format!("cb_{code}"));
+        }
+        Ok(())
     }
 
     fn variant(&mut self, n: usize, name: &str, args: &[ast::Expr], ctx: &mut Ctx, pos: Pos) -> Res<Expr> {
@@ -1087,7 +1228,10 @@ impl<'a> Checker<'a> {
             if usable.is_empty() {
                 return Err(hidden.expect("some function exists"));
             }
-            let (m, args) = self.pick(&usable, args, ctx, pos, name)?;
+            let (m, mut args) = self.pick(&usable, args, ctx, pos, name)?;
+            if self.externs.iter().any(|x| x.name == m.cname) {
+                self.callbacks_for_c(&m.params, &mut args, pos)?;
+            }
             return Ok(call(&m.cname, m.ret, args));
         }
         // A field or global holding a function.
@@ -1269,6 +1413,15 @@ impl<'a> Checker<'a> {
                 let f = if ty == FLOAT { "f" } else { "" };
                 Ok(op(ty, format!("__builtin_fabs{f}({{0}})"), vec![me]))
             }
+            (TK::Float | TK::Double, "trunc") => {
+                arity(0)?;
+                let f = if ty == FLOAT { "f" } else { "" };
+                Ok(op(ty, format!("__builtin_trunc{f}({{0}})"), vec![me]))
+            }
+            (TK::Decimal, "trunc" | "floor" | "ceil" | "round") => {
+                arity(0)?;
+                Ok(op(ty, format!("oo_dec_{name}({{0}}, {at})"), vec![me]))
+            }
             (TK::Int { signed: true, .. } | TK::Decimal, "abs") => {
                 arity(0)?;
                 let tag = self.tag(ty);
@@ -1301,7 +1454,7 @@ impl<'a> Checker<'a> {
         } else if from == DECIMAL && self.t.is_real(to) {
             format!("((@T{to};)((double){{0}} / 1000000.0))")
         } else if from == DECIMAL && self.t.is_int(to) {
-            format!("oo_i_to_{}({{0}} / 1000000, {at})", self.tag(to))
+            format!("oo_i_to_{}(oo_dec_whole({{0}}, {at}), {at})", self.tag(to))
         } else {
             return err(pos, format!("cannot convert '{}' to '{}'", self.show(from), self.show(to)));
         };

@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::diag::{err, Pos, Res};
-use crate::lexer::{Tok, Token};
+use crate::lexer::{Piece, Tok, Token};
 
 const MAX_DEPTH: u32 = 200;
 
@@ -23,7 +23,7 @@ fn describe(t: &Tok) -> String {
         Tok::Ident(s) => format!("'{s}'"),
         Tok::Keyword(s) | Tok::Sym(s) => format!("'{s}'"),
         Tok::Int(_) | Tok::Float(_) => "a number".into(),
-        Tok::Str(_) => "a string".into(),
+        Tok::Str(_) | Tok::Interp(_) => "a string".into(),
         Tok::Char(_) => "a character".into(),
         Tok::Eof => "end of file".into(),
     }
@@ -633,9 +633,19 @@ impl Parser {
                 if default.is_some() {
                     return err(self.pos(), "'else' must be the last branch of a match");
                 }
-                let mut values = vec![self.expr()?];
-                while self.eat(",") {
-                    values.push(self.expr()?);
+                let mut values = Vec::new();
+                loop {
+                    let mut value = self.expr()?;
+                    let pos = self.pos();
+                    // `case 1..5`, both ends included.
+                    if self.eat("..") {
+                        let end = self.expr()?;
+                        value = mk(ExprKind::Range(value.into(), end.into()), pos);
+                    }
+                    values.push(value);
+                    if !self.eat(",") {
+                        break;
+                    }
                 }
                 self.expect("then")?;
                 cases.push((values, self.block()?));
@@ -664,9 +674,16 @@ impl Parser {
             Tok::Sym("+=") => Some(BinOp::Add),
             Tok::Sym("-=") => Some(BinOp::Sub),
             Tok::Sym("*=") => Some(BinOp::Mul),
+            Tok::Sym("&=") => Some(BinOp::BitAnd),
+            Tok::Sym("|=") => Some(BinOp::BitOr),
+            Tok::Sym("<<=") => Some(BinOp::Shl),
+            _ if self.touching(">", ">=") => Some(BinOp::Shr),
             _ => return Ok(lhs),
         };
         let pos = self.pos();
+        if self.touching(">", ">=") {
+            self.bump();
+        }
         self.bump();
         assignable(&lhs)?;
         let value = self.expr()?;
@@ -732,7 +749,7 @@ impl Parser {
 
     /// `is` and `as` are only special when they follow a value.
     fn type_test(&mut self) -> Res<Expr> {
-        let e = self.additive()?;
+        let e = self.bit_or()?;
         let pos = self.pos();
         let is = match self.tok() {
             Tok::Ident(w) if w == "is" => true,
@@ -750,6 +767,10 @@ impl Parser {
         let mut operands = vec![first];
         let mut ops = Vec::new();
         while let Tok::Sym(s @ ("==" | "<>" | "<" | ">" | "<=" | ">=")) = *self.tok() {
+            // `>>=` is read as `>` `>=` and belongs to the assignment.
+            if self.touching(">", ">=") {
+                break;
+            }
             self.bump();
             ops.push(s);
             operands.push(self.type_test()?);
@@ -759,6 +780,62 @@ impl Parser {
         } else {
             Ok(mk(ExprKind::Compare(operands, ops), pos))
         }
+    }
+
+    /// Two symbols with nothing between them. `>>` is read this way so that
+    /// `Box<Box<int>>` still closes two type lists.
+    fn touching(&self, a: &str, b: &str) -> bool {
+        let (x, Some(y)) = (&self.toks[self.i], self.toks.get(self.i + 1)) else { return false };
+        matches!(&x.tok, Tok::Sym(s) if *s == a)
+            && matches!(&y.tok, Tok::Sym(s) if *s == b)
+            && x.pos.line == y.pos.line
+            && x.pos.col + a.len() as u32 == y.pos.col
+    }
+
+    // Bit operators bind tighter than comparisons, so `x & 1 == 1` means what it says.
+    fn bit_or(&mut self) -> Res<Expr> {
+        self.chain(Self::bit_xor, |t| match t {
+            Tok::Sym("|") => Some(|a, b| ExprKind::Binary(BinOp::BitOr, a, b)),
+            _ => None,
+        })
+    }
+
+    fn bit_xor(&mut self) -> Res<Expr> {
+        self.chain(Self::bit_and, |t| match t {
+            Tok::Ident(w) if w == "xor" => Some(|a, b| ExprKind::Binary(BinOp::BitXor, a, b)),
+            _ => None,
+        })
+    }
+
+    fn bit_and(&mut self) -> Res<Expr> {
+        self.chain(Self::shift, |t| match t {
+            Tok::Sym("&") => Some(|a, b| ExprKind::Binary(BinOp::BitAnd, a, b)),
+            _ => None,
+        })
+    }
+
+    fn shift(&mut self) -> Res<Expr> {
+        let mut e = self.additive()?;
+        let start = self.depth;
+        loop {
+            let op = if self.at("<<") {
+                BinOp::Shl
+            } else if self.touching(">", ">") {
+                BinOp::Shr
+            } else {
+                break;
+            };
+            self.enter()?;
+            let pos = self.pos();
+            self.bump();
+            if op == BinOp::Shr {
+                self.bump();
+            }
+            let r = self.additive()?;
+            e = mk(ExprKind::Binary(op, e.into(), r.into()), pos);
+        }
+        self.depth = start;
+        Ok(e)
     }
 
     fn additive(&mut self) -> Res<Expr> {
@@ -780,13 +857,15 @@ impl Parser {
 
     fn unary(&mut self) -> Res<Expr> {
         let pos = self.pos();
-        if !self.eat("-") {
+        let negate = self.at("-");
+        if !negate && !self.at("~") {
             return self.power();
         }
+        self.bump();
         self.enter()?;
         let e = self.unary()?;
         self.depth -= 1;
-        Ok(mk(ExprKind::Neg(e.into()), pos))
+        Ok(mk(if negate { ExprKind::Neg(e.into()) } else { ExprKind::BitNot(e.into()) }, pos))
     }
 
     /// `^` binds tighter than unary minus and groups to the right.
@@ -918,6 +997,24 @@ impl Parser {
             Tok::Int(v) => ExprKind::Int(v),
             Tok::Float(v) => ExprKind::Float(v),
             Tok::Str(s) => ExprKind::Str(s),
+            Tok::Interp(pieces) => {
+                let mut parts = Vec::new();
+                for piece in pieces {
+                    match piece {
+                        Piece::Text(t) => parts.push((None, t)),
+                        Piece::Code(tokens, spec) => {
+                            let mut inner = Parser::new(tokens);
+                            inner.depth = self.depth;
+                            let e = inner.expr()?;
+                            if *inner.tok() != Tok::Eof {
+                                return err(inner.pos(), format!("expected '}}', found {}", describe(inner.tok())));
+                            }
+                            parts.push((Some(e), spec));
+                        }
+                    }
+                }
+                ExprKind::Interp(parts)
+            }
             Tok::Char(c) => ExprKind::Char(c),
             Tok::Keyword("true") => ExprKind::Bool(true),
             Tok::Keyword("false") => ExprKind::Bool(false),

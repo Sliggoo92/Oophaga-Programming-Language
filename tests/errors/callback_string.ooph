@@ -1,0 +1,2 @@
+// expect: but not return them
+extern func f(h: func() -> string) -> void; func main() -> void { }

@@ -1,4 +1,4 @@
-// Underlines compiler errors. It runs `oophaga check` on open and on save.
+// Errors, autocomplete and formatting, all answered by the `oophaga` program.
 const vscode = require("vscode");
 const { execFile } = require("child_process");
 const path = require("path");
@@ -18,7 +18,65 @@ function parse(output) {
   return found;
 }
 
+const KINDS = {
+  method: "Method", function: "Function", field: "Field", property: "Property",
+  variable: "Variable", value: "EnumMember", class: "Class", module: "Module", keyword: "Keyword",
+};
+
+/** Turns `label<TAB>kind<TAB>detail` lines into suggestions. */
+function parseSuggestions(output) {
+  return output
+    .split(/\r?\n/)
+    .filter((line) => line.includes("\t"))
+    .map((line) => {
+      const [label, kind, detail] = line.split("\t");
+      return { label, kind, detail };
+    });
+}
+
+/** Runs the compiler with the editor's current text on its input. */
+function ask(document, args) {
+  const compiler = vscode.workspace.getConfiguration("oophaga").get("compilerPath");
+  const cwd = document.uri.scheme === "file" ? path.dirname(document.uri.fsPath) : undefined;
+  return new Promise((resolve) => {
+    const child = execFile(compiler, args, { cwd, timeout: 10000, maxBuffer: 8 << 20 }, (error, stdout) =>
+      resolve(error ? null : stdout)
+    );
+    if (child.stdin) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(document.getText());
+    }
+  });
+}
+
+function editing(context) {
+  const completions = {
+    async provideCompletionItems(document, position) {
+      const args = ["complete", document.uri.fsPath, String(position.line + 1), String(position.character + 1)];
+      const output = await ask(document, args);
+      return parseSuggestions(output || "").map((s) => {
+        const item = new vscode.CompletionItem(s.label, vscode.CompletionItemKind[KINDS[s.kind] || "Text"]);
+        item.detail = s.detail;
+        return item;
+      });
+    },
+  };
+  const formatting = {
+    async provideDocumentFormattingEdits(document) {
+      const output = await ask(document, ["fmt", "-"]);
+      if (output === null) return []; // broken code is left as it is
+      const all = new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length));
+      return [vscode.TextEdit.replace(all, output)];
+    },
+  };
+  context.subscriptions.push(
+    vscode.languages.registerCompletionItemProvider("oophaga", completions, "."),
+    vscode.languages.registerDocumentFormattingEditProvider("oophaga", formatting)
+  );
+}
+
 function activate(context) {
+  editing(context);
   const problems = vscode.languages.createDiagnosticCollection("oophaga");
   const reported = new Map(); // checked file -> files it put errors on
   let warned = false;
@@ -57,4 +115,4 @@ function activate(context) {
   vscode.workspace.textDocuments.forEach(check);
 }
 
-module.exports = { activate, parse };
+module.exports = { activate, parse, parseSuggestions };

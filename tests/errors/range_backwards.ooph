@@ -1,0 +1,2 @@
+// expect: starts with its smaller end
+func main() -> void { match 1 { case 5..1 then { } } }

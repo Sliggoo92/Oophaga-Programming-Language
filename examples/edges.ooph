@@ -33,6 +33,6 @@ func main() -> int {
     print("tab\there, quote \" and ??= é");
     print('é');
     print(100.0);
-    print((-2.9).toInt());
+    print((-2.9).trunc().toInt());
     return 0;
 }

@@ -1,6 +1,6 @@
 //! Compile errors with a source position.
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Pos {
     pub file: u32,
     pub line: u32,
