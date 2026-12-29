@@ -9,11 +9,12 @@ The download includes its own C compiler. You do not need Rust, GCC or anything 
 
 **Linux and macOS**
 
-    curl -fsSL https://github.com/Sliggoo92/Oophaga-Programming-Language.git/releases/latest/download/install.sh | OOPHAGA_REPO=Sliggoo92/Oophaga-Programming-Language.git sh
+    curl -fsSL https://github.com/Sliggoo92/Oophaga-Programming-Language/releases/latest/download/install.sh | OOPHAGA_REPO=Sliggoo92/Oophaga-Programming-Language sh
 
 **Windows (PowerShell)**
 
-    $env:OOPHAGA_REPO="Sliggoo92/Oophaga-Programming-Language.git"; irm https://github.com/Sliggoo92/Oophaga-Programming-Language.git/releases/latest/download/install.ps1 | iex
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $env:OOPHAGA_REPO="Sliggoo92/Oophaga-Programming-Language"; irm https://github.com/Sliggoo92/Oophaga-Programming-Language/releases/latest/download/install.ps1 | iex
 
 Or unpack a download and run `./install.sh` (double-click `install.cmd` on Windows).
 Then open a new terminal.
@@ -27,6 +28,11 @@ Then open a new terminal.
     oophaga debug example.ooph        step through it
     oophaga add <git url>             add a library
     oophaga --help
+
+## Publishing a release
+
+Push a tag such as `v0.3.0`. The workflow in `.github/workflows/release.yml` tests the compiler,
+builds the four downloads and publishes them.
 
 ## Working on the compiler
 
