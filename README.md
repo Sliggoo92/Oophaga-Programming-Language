@@ -29,10 +29,9 @@ Then open a new terminal.
     oophaga add <git url>             add a library
     oophaga --help
 
-## Publishing a release
+## libraries
 
-Push a tag such as `v0.3.0`. The workflow in `.github/workflows/release.yml` tests the compiler,
-builds the four downloads and publishes them.
+a repo of libraries native to Oophaga are located at https://github.com/Sliggoo92/oophaga-libs.git. In order to add one of the libraries located in the repo (or any external C or Oophaga library) you can run the following command: oophaga add https://github.com/Sliggoo92/oophaga-libs//json (replace the github address with where ever you're trying to install the library from). Then simply type **import "json" as json;** to import them within your file/project.
 
 ## Working on the compiler
 

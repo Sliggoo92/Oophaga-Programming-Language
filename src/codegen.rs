@@ -9,6 +9,8 @@ const RUNTIME: &str = include_str!("../runtime/oophaga.h");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
+    /// Managed memory, built as a shared library for a C program to load.
+    Library,
     Managed,
     Embedded,
     BareMetal,
@@ -613,6 +615,7 @@ fn readable_names(code: &str, f: &Func) -> String {
 pub fn emit<'a>(p: &'a Program, profile: Profile, debug: Option<&'a [String]>) -> String {
     let mut g = Gen { p, out: String::new(), indent: 0, temps: 0, labels: 0, defers: Vec::new(), loops: Vec::new(), debug, at: None, mapped: false };
     g.line(match profile {
+        Profile::Library => "#define OO_PROFILE_MANAGED\n#define OO_LIBRARY",
         Profile::Managed => "#define OO_PROFILE_MANAGED",
         Profile::Embedded => "#define OO_PROFILE_EMBEDDED",
         Profile::BareMetal => "#define OO_PROFILE_BARE",
@@ -761,10 +764,10 @@ pub fn emit<'a>(p: &'a Program, profile: Profile, debug: Option<&'a [String]>) -
         g.line("char *saved = oo_enter_callback();");
         if *ret == VOID {
             g.line(&format!("{code}(0{pass});"));
-            g.line("oo_stack_base = saved;");
+            g.line("oo_leave_callback(saved);");
         } else {
             g.line(&format!("{result} r = {code}(0{pass});"));
-            g.line("oo_stack_base = saved;");
+            g.line("oo_leave_callback(saved);");
             g.line("return r;");
         }
         g.close();
@@ -912,6 +915,15 @@ pub fn emit<'a>(p: &'a Program, profile: Profile, debug: Option<&'a [String]>) -
     g.close();
     match profile {
         Profile::BareMetal => g.line("int oophaga_main(void) { oo_stack_base = __builtin_frame_address(0); return oo_program(); }"),
+        Profile::Library => {
+            // The host calls this once; it runs `main`.
+            g.open("void oophaga_library_init(void) ");
+            g.line("char *saved = oo_enter_callback();");
+            g.line("oo_program();");
+            g.line("fflush(stdout);");
+            g.line("oo_leave_callback(saved);");
+            g.close();
+        }
         Profile::Managed => {
             g.line("int main(int argc, char **argv) { oo_argc = argc; oo_argv = argv; oo_stack_base = __builtin_frame_address(0); return oo_program(); }")
         }

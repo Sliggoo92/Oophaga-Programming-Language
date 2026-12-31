@@ -101,6 +101,15 @@ fn copy_tree(from: &Path, to: &Path, depth: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Splits `https://host/owner/repo//folder` into the repository and the folder.
+fn split_folder(url: &str) -> (&str, Option<&str>) {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    match url[start..].find("//") {
+        Some(at) => (&url[..start + at], Some(url[start + at + 2..].trim_end_matches('/'))),
+        None => (url, None),
+    }
+}
+
 /// Puts one library in place and returns its source with the exact version.
 fn fetch(root: &Path, name: &str, source: &str) -> Result<String, String> {
     let modules = root.join(FOLDER);
@@ -120,12 +129,27 @@ fn fetch(root: &Path, name: &str, source: &str) -> Result<String, String> {
         if url.starts_with('-') || version.starts_with('-') {
             return Err(format!("{name}: '{source}' is not a valid source"));
         }
-        let folder = staging.to_string_lossy().into_owned();
-        git(&["clone", "--quiet", "--", url, &folder], None)?;
-        if !version.is_empty() {
-            git(&["checkout", "--quiet", version, "--"], Some(&staging))?;
+        // `repo//folder` takes one library out of a repository that holds several.
+        let (repo, inside) = split_folder(url);
+        if inside.map_or(false, |f| !Path::new(f).components().all(|c| matches!(c, std::path::Component::Normal(_)))) {
+            return Err(format!("{name}: '{source}' has a folder that leaves the repository"));
         }
-        let commit = git(&["rev-parse", "HEAD"], Some(&staging))?;
+        let clone = if inside.is_some() { modules.join(format!(".clone-{name}")) } else { staging.clone() };
+        let _ = std::fs::remove_dir_all(&clone);
+        let folder = clone.to_string_lossy().into_owned();
+        git(&["clone", "--quiet", "--", repo, &folder], None)?;
+        if !version.is_empty() {
+            git(&["checkout", "--quiet", version, "--"], Some(&clone))?;
+        }
+        let commit = git(&["rev-parse", "HEAD"], Some(&clone))?;
+        if let Some(inside) = inside {
+            let from = clone.join(inside);
+            // A link could point anywhere on this computer.
+            let real = from.canonicalize().ok().zip(clone.canonicalize().ok()).map_or(false, |(f, c)| f.starts_with(c) && f.is_dir());
+            let copied = if real { copy_tree(&from, &staging, 0) } else { Err(format!("{name}: the repository has no folder '{inside}'")) };
+            let _ = std::fs::remove_dir_all(&clone);
+            copied?;
+        }
         format!("{url}#{commit}")
     };
     if !["lib.ooph".to_string(), format!("{name}.ooph")].iter().any(|f| staging.join(f).is_file()) {

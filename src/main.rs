@@ -27,7 +27,8 @@ usage:
 
 commands:
   run        build and run
-  build      build a native program (bare-metal: an object file); --debug for a debugger
+  build      build a native program (bare-metal: an object file); --debug for a debugger;
+             --shared for a library another program loads
   debug      build for debugging and start gdb or lldb
   fmt        tidy source files (fmt --check only reports)
   add        add a library from a git URL or folder
@@ -246,7 +247,7 @@ fn compile(path: &Path, profile: Profile, build: bool, debug: bool) -> Result<Bu
         .iter()
         .map(|f| f.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
         .collect();
-    let program = check::check(&loader.program, names, profile != Profile::BareMetal, profile == Profile::Managed)
+    let program = check::check(&loader.program, names, profile != Profile::BareMetal, matches!(profile, Profile::Managed | Profile::Library))
         .map_err(|list| {
             let lines: Vec<String> = list.iter().map(|e| report(&loader.files[e.pos.file as usize], e)).collect();
             lines.join("\n")
@@ -482,6 +483,10 @@ fn real_main() -> Result<i32, String> {
     };
     while let Some(flag) = args.next() {
         // Everything after `--` belongs to the program being run.
+        if flag == "--shared" && (cmd == "build" || cmd == "emit-c") {
+            profile = Profile::Library;
+            continue;
+        }
         if flag == "--debug" && cmd == "build" {
             debug = true;
             continue;
@@ -551,6 +556,15 @@ fn real_main() -> Result<i32, String> {
                 }
             }
             println!("Built {} for debugging. Install gdb or lldb, or open it in your editor's debugger.", exe.display());
+        }
+        "build" if profile == Profile::Library => {
+            let name = format!("{}{}{}", std::env::consts::DLL_PREFIX, stem.display(), std::env::consts::DLL_SUFFIX);
+            let mut shared = flags.clone();
+            shared.push("-shared".into());
+            if !cfg!(windows) {
+                shared.push("-fPIC".into());
+            }
+            cc(&c, &out.unwrap_or_else(|| name.into()), &shared, Some(&link))?
         }
         "build" => cc(&c, &out.unwrap_or_else(|| stem.with_extension(exe_ext)), &flags, Some(&link))?,
         _ => {

@@ -1537,7 +1537,22 @@ OO_FN void oo_net_close(int32_t fd) { oo_shut(fd); }
 #endif
 
 /* Called first whenever C calls back into Oophaga. */
+#ifdef OO_LIBRARY
+/* A library has no `main` of its own: the stack to scan starts where the host
+   first calls in. One thread only. */
+static int oo_entries;
+OO_FN __attribute__((noinline)) char *oo_enter_callback(void) {
+    char *saved = oo_stack_base;
+    if (!oo_entries++) oo_stack_base = (char *)__builtin_frame_address(0) + 1024;
+    return saved;
+}
+OO_FN void oo_leave_callback(char *saved) {
+    if (!--oo_entries) fflush(stdout);
+    oo_stack_base = saved;
+}
+#else
 OO_FN char *oo_enter_callback(void) {
+
     char *saved = oo_stack_base;
 #ifndef OO_PROFILE_BARE
     char here;
@@ -1550,3 +1565,5 @@ OO_FN char *oo_enter_callback(void) {
 #endif
     return saved;
 }
+OO_FN void oo_leave_callback(char *saved) { oo_stack_base = saved; }
+#endif

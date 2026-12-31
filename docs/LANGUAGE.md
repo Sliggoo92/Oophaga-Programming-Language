@@ -1,4 +1,4 @@
-# Oophaga language and API reference (compiler 0.3.0)
+# Oophaga language and API reference (compiler 0.3.1)
 
 Every block that contains `func main` is compiled by the test suite.
 
@@ -599,6 +599,7 @@ Give it `namespace name;` so its names cannot clash with yours, and `export` wha
     oophaga add https://github.com/someone/physics        add it and fetch it
     oophaga add https://github.com/someone/physics#v1.2   a tag, branch or commit
     oophaga add ../my-library                             a local folder
+    oophaga add https://github.com/you/libs//json         one folder of a repository
     oophaga install                                       fetch everything listed
     oophaga remove physics
 
@@ -634,7 +635,14 @@ expression.
 `oophaga file.ooph` reuses the last build when nothing has changed. Set `OOPHAGA_CACHE=off` to
 stop that, or to a folder to choose where builds are kept.
 
-## 22. Not available yet
+## 22. Shared libraries
+
+`oophaga build app.ooph --shared` makes a `.so`, `.dll` or `.dylib` for a C program to load.
+The program still has a `main`, which runs when the host calls `oophaga_library_init()`.
+After that the host calls back through function pointers `main` handed to C.
+Use one thread. A runtime error ends the host program.
+
+## 23. Not available yet
 
 A central package index, rich debugger views, encrypted or binary networking, binary files,
 generic methods, callbacks that carry captured values, and `Set` or `List` types.

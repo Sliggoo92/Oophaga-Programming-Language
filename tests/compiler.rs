@@ -240,3 +240,38 @@ fn debug_builds_point_at_the_source() {
     let built = oophagac(&["build", "examples/tour.ooph", "--debug", "-o", out.to_str().unwrap()]);
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
 }
+
+/// A C program loads a shared library and calls back into it, with the collector running.
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_libraries_load_into_a_c_program() {
+    let dir = scratch("shared");
+    let path = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    std::fs::write(path("host.h"), "void keep(int (*next)(void));\n").unwrap();
+    std::fs::write(path("host.c"), "#include <dlfcn.h>\n#include <stdio.h>\nstatic int (*saved)(void);\nvoid keep(int (*n)(void)){saved=n;}\nint main(void){void*h=dlopen(\"./lib.so\",RTLD_NOW);if(!h){puts(dlerror());return 1;}\nvoid(*init)(void)=(void(*)(void))dlsym(h,\"oophaga_library_init\");init();saved();printf(\"%d\\n\",saved());return 0;}\n").unwrap();
+    std::fs::write(path("p.ooph"), "extern func keep(next: func() -> int) -> void;\nvar seen: string[] = [];\nfunc next() -> int { for i: int = 1 to 200 { var junk: string = \"x\" + i.toString(); } seen.add(\"a\" + seen.length.toString()); return seen.length; }\nfunc main() -> void { keep(next); }\n").unwrap();
+    let out = compiler().args(["build", &path("p.ooph"), "--shared", "-o", &path("lib.so")]).env("OOFLAGS", "-DOO_GC_MIN=64").output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let built = Command::new("cc").current_dir(&dir).args(["host.c", "-o", "host", "-rdynamic", "-ldl"]).status().unwrap();
+    assert!(built.success());
+    let out = Command::new(path("host")).current_dir(&dir).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n");
+}
+
+#[test]
+fn one_folder_of_a_git_repository_can_be_added() {
+    let dir = scratch("folder");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(repo.join("hello")).unwrap();
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::write(repo.join("hello/lib.ooph"), "namespace hello;\nexport func word() -> string { return \"hi\"; }\n").unwrap();
+    std::fs::write(dir.join("app/main.ooph"), "import \"hello\" as hello;\nfunc main() -> void { print(hello.word()); }\n").unwrap();
+    for args in [&["init", "-q"][..], &["add", "-A"], &["-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "x"]] {
+        assert!(Command::new("git").current_dir(&repo).args(args).status().unwrap().success());
+    }
+    let url = format!("file://{}//hello", repo.to_str().unwrap().replace('\\', "/"));
+    let run = |args: &[&str]| compiler().args(args).current_dir(dir.join("app")).output().unwrap();
+    let added = run(&["add", &url]);
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    assert_eq!(String::from_utf8_lossy(&run(&["main.ooph"]).stdout), "hi\n");
+}
