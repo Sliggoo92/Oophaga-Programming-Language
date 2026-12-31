@@ -31,7 +31,7 @@ Then open a new terminal.
 
 ## libraries
 
-a repo of libraries native to Oophaga are located at https://github.com/Sliggoo92/oophaga-libs.git. In order to add one of the libraries located in the repo (or any external C or Oophaga library) you can run the following command: oophaga add https://github.com/Sliggoo92/oophaga-libs//json (replace the github address with where ever you're trying to install the library from). Then simply type **import "json" as json;** to import them within your file/project.
+a repo of libraries native to Oophaga are located at https://github.com/Sliggoo92/oophaga-libs.git. In order to add one of the libraries located in the repo (or any external C or Oophaga library) you can run the following command: ```oophaga add https://github.com/Sliggoo92/oophaga-libs//json ```(replace the github address with where ever you're trying to install the library from). Then simply type ```import "json" as json;``` to import them within your file/project.
 
 ## Working on the compiler
 
